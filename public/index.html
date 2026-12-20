@@ -47,15 +47,17 @@
   <span title="Illustrative riders, matched to measured traffic levels">Scouts in view<b id="scouts">…</b></span>
   <span title="Buses and trolleybuses currently reporting GPS">Rams marching<b id="rams">…</b></span>
   <span title="Live ships off the Lithuanian coast.">Ships<b id="ships">…</b></span>
+  <span title="Live roadworks and closed roads on state roads">Roadworks<b id="works">…</b></span>
   <span title="Road sensors with a reading from the last 3 hours">Road sensors<b id="sensors">…</b></span>
   <span>Latest road reading<b id="when">…</b></span>
   <button id="setbtn" class="wood" aria-expanded="false" aria-controls="settings">Settings</button>
 </header>
-<div id="credit">Roads &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Land cover: ESA WorldCover 2021. Live data: eismoinfo.lt, stops.lt, <a href="https://openwaters.io/ais/">Open Waters AIS</a>, <a href="https://www.aishub.net">AISHub</a>. Fan project, not affiliated with Microsoft.</div>
+<div id="credit">Roads &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Land cover: ESA WorldCover 2021. <span title="Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved">Heights: Copernicus WorldDEM-30 © DLR, Airbus.</span> Live data: eismoinfo.lt (Via Lietuva), stops.lt, <a href="https://open-meteo.com/">Open-Meteo</a>, <a href="https://openwaters.io/ais/">Open Waters AIS</a>, <a href="https://www.aishub.net">AISHub</a>. Fan project, not affiliated with Microsoft.</div>
 <div id="notice" role="status" hidden></div>
 <section id="settings" class="wood" aria-label="Settings" hidden>
   <h2>Map</h2>
   <label title="Follows the real sun over Lithuania">Darker at night <input id="s-night" type="checkbox"></label>
+  <label title="Off: no rain or snow, just a few decorative clouds">Real weather <input id="s-weather" type="checkbox"></label>
   <h2>Sound</h2>
   <label>Sound on <input id="s-on" type="checkbox"></label>
   <label>Opening jingle <input id="s-jingle" type="checkbox"></label>

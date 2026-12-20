@@ -1,4 +1,5 @@
 import { SHIPS_URL, parseShips } from './ships.js'
+import { SKY, WEATHER_URL, CALM, parseWeather } from './weather.js'
 import { toLKS, sixteenth, hash, darkness } from './geo.js'
 import * as S from './shaders.js'
 import { set, onSetting } from './settings.js'
@@ -16,7 +17,7 @@ const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
 if (!gl) { fail('This map needs WebGL 2. Please use a current browser.'); throw new Error('no webgl2') }
 
 // --- load --------------------------------------------------------------------
-const [map, sprites, staticImg, scoutImg, ramImg, shipImg] = await Promise.all([getJSON('data/map.json'), getJSON('img/sprites.json'), image('img/static.webp'), image('img/scouts.webp'), image('img/rams.webp'), image('img/ships.webp')])
+const [map, sprites, staticImg, scoutImg, ramImg, shipImg, workImg, hillImg] = await Promise.all([getJSON('data/map.json'), getJSON('img/sprites.json'), image('img/static.webp'), image('img/scouts.webp'), image('img/rams.webp'), image('img/ships.webp'), image('img/works.webp'), image('data/hills.webp')])
   .catch(e => { fail('The map files could not be loaded.'); throw e })
 const [W, SOUTH, E, N] = map.box
 
@@ -97,7 +98,7 @@ function program(vs, fs) {
   const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[n] = gl.getUniformLocation(p, n) }
   return { p, u, a: n => gl.getAttribLocation(p, n) }
 }
-const terrain = program(S.terrainVS, S.terrainFS), roadP = program(S.roadVS, S.roadFS), cloudP = program(S.terrainVS, S.cloudFS), spriteP = program(S.spriteVS, S.spriteFS)
+const terrain = program(S.terrainVS, S.terrainFS), roadP = program(S.roadVS, S.roadFS), cloudP = program(S.terrainVS, S.cloudFS), fallP = program(S.terrainVS, S.fallFS), spriteP = program(S.spriteVS, S.spriteFS)
 function texture(src, { w, h, one, wrap = gl.CLAMP_TO_EDGE, mip = true } = {}) {
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   if (w) gl.texImage2D(gl.TEXTURE_2D, 0, one ? gl.R8 : gl.RGBA8, w, h, 0, one ? gl.RED : gl.RGBA, gl.UNSIGNED_BYTE, src)
@@ -125,8 +126,11 @@ function noiseTexture() { // four tileable layers: grain, then cloudy noise of g
   return texture(d, { w: n, h: n, wrap: gl.REPEAT })
 }
 const noise = noiseTexture()
-const landTex = texture(country.rgba, { w: country.w, h: country.h }), maskTex = texture(country.mask, { w: country.w, h: country.h, one: true })
-const atlases = [staticImg, scoutImg, ramImg, shipImg].map(i => ({ t: texture(i), w: i.width, h: i.height }))
+const landTex = texture(country.rgba, { w: country.w, h: country.h }), maskTex = texture(country.mask, { w: country.w, h: country.h, one: true }), hillTex = texture(hillImg)
+let sky = CALM, report = null, skyTex = null
+const applySky = () => { sky = set.weather && report || CALM; gl.deleteTexture(skyTex); skyTex = texture(sky.pixels, { w: SKY.w, h: SKY.h, mip: false }) }
+onSetting(applySky)
+const atlases = [staticImg, scoutImg, ramImg, shipImg, workImg].map(i => ({ t: texture(i), w: i.width, h: i.height }))
 
 function roadMesh(list) { // one ribbon per line, widened in the shader
   let nv = 0, ni = 0; for (const l of list) { nv += l.n * 2; ni += (l.n - 1) * 6 }
@@ -316,6 +320,7 @@ function scenery() {
     const size = CELL[type] / 2 ** L * CHUNK
     for (let i = Math.floor(x0 / size); i <= Math.floor(x1 / size); i++) for (let j = Math.floor(y0 / size); j <= Math.floor(y1 / size); j++) for (const o of chunk(type, L, i, j)) {
       const [sx, sy] = toScreen(o.x, o.y); if (sx < -60 || sx > vw + 60 || sy < -10 || sy > vh + 130) continue
+      if (cleared.some(c => Math.abs(sx - c[0]) < 66 * c[2] && sy > c[1] - 34 * c[2] && sy < c[1] + 74 * c[2])) continue // nothing grows in or right in front of a building site
       putStatic(o.kind, sx, sy, k * (type === 'tree' ? 1 : .92), clamp((f - o.from) * 25, 0, 1))
     }
   }
@@ -392,6 +397,25 @@ function fleet(now) {
     drawn.push([sx, sy]); put(sx, sy, 3, b.dir * 160, (b.kind * 2 + +b.bound) * 160, 160, 160, 52, k); units.push({ key: b.id, sx, sy, k, ship: b })
   }
 }
+let works = [], cleared = [] // cleared = building sites on screen: x, y, size
+const applyWorks = d => { works = d.works.map(w => { const [x, y] = toLKS(w.lat, w.lon); return { ...w, x, y, dir: sixteenth(w.dx, w.dy) } }) }
+function sites(now) {
+  cleared = []
+  if (cam.z < .0045) return
+  const k = clamp(.3 + .11 * Math.log2(cam.z / .005), .3, .9), gap = cam.z < TOWN_Z ? 130 * k : 0, drawn = []
+  works.forEach((w, i) => {
+    const [sx, sy] = toScreen(w.x, w.y); if (sx < -150 || sx > vw + 150 || sy < -60 || sy > vh + 180) return
+    if (gap && drawn.some(d => Math.hypot(d[0] - sx, (d[1] - sy) * 1.6) < gap)) return // zoomed out, one site stands for a crowd
+    drawn.push([sx, sy]); const u = { key: w.id, sx, sy, k, w }
+    if (w.closed) put(sx, sy, 4, w.dir % 8 * 112, 144, 112, 112, 38, k)
+    if (w.work) { // beside the road, on the side further from the viewer
+      const a = w.dir % 8 * Math.PI / 8, off = roadHalf(0) + 54 * k; u.sx -= Math.sin(a) * off; u.sy -= Math.cos(a) * off * .5 * (a > Math.PI / 2 ? -1 : 1); if (a > Math.PI / 2) u.sx += 2 * Math.sin(a) * off
+      const done = (Date.now() - w.start) / (w.end - w.start), stage = done > .67 ? 2 : done > .33 ? 1 : 0 // the building rises as the end date comes closer
+      cleared.push([u.sx, u.sy, k]); put(u.sx, u.sy, 4, stage * 160, 0, 160, 144, 50, k); put(u.sx - 33 * k, u.sy + 21 * k, 4, ((i & 1) * 8 + (now / 110 + i * 3 & 7)) * 72, 256, 72, 80, 20, k)
+    }
+    units.push(u)
+  })
+}
 const roadHalf = c => lerp(...HALF[c], clamp(Math.log2(cam.z / .004) / 8, 0, 1))
 
 function pick(x, y) {
@@ -407,6 +431,10 @@ function panel() {
     const s = u.ship; title = ['Trade Cog', 'Heavy Galleon', 'Transport Ship', 'Fishing Ship', 'Galley', 'War Galley'][s.kind]
     rows = [row('Is really', `${s.name}, ${s.is}`), s.to && row('Destination', s.to), row('Speed', s.speed < .5 ? 'stopped' : `${Math.round(s.speed * 1.852)} km/h`), row('Last report', ago(s.at))]
     note = s.bound ? 'Live position. Flies the Lithuanian flag: its crew reports a Lithuanian destination.' : 'Live position. The crew types in the destination, so it can be wrong or missing.'
+  } else if (u.w) {
+    const w = u.w; title = w.work ? 'Villager building' : 'Palisade Wall'
+    rows = [row('Is really', w.work ? w.closed ? 'roadworks, road closed' : 'roadworks' : 'closed road'), row('Road', w.street), w.text && row('Details', w.text), w.limit && row('Speed limit', `${w.limit} km/h`), w.end && row('Planned end', new Date(w.end).toLocaleDateString('lt-LT'))]
+    note = 'Live notice from Via Lietuva.' + (w.work ? ' The building rises as the planned end date comes closer.' : '')
   } else if (u.b) {
     title = ['Battering Ram', 'Capped Ram', 'Siege Ram'][u.type]
     rows = [row('Is really', `${u.b.city} ${u.b.trolley ? 'trolleybus' : 'bus'} ${u.b.route}`), u.b.to && row('Heading to', u.b.to), row('Speed', `${Math.round(u.b.speed)} km/h`)]
@@ -435,7 +463,7 @@ function drawGround(now) {
   gl.useProgram(terrain.p); const u = terrain.u, L = noiseUniforms(u)
   const bind = (unit, t, name) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[name], unit) }
   const place = (b, pos, scale) => { gl.uniform2f(u[pos], (cam.x - b[0]) / (b[2] - b[0]), (b[3] - cam.y) / (b[3] - b[1])); gl.uniform2f(u[scale], 1 / (b[2] - b[0]), -1 / (b[3] - b[1])) }
-  bind(1, landTex, 'uLand'); bind(2, maskTex, 'uMask'); place(map.box, 'uLandPos', 'uLandScale')
+  bind(1, landTex, 'uLand'); bind(2, maskTex, 'uMask'); place(map.box, 'uLandPos', 'uLandScale'); bind(4, hillTex, 'uHill'); bind(5, skyTex, 'uSky'); place(SKY.box, 'uSkyPos', 'uSkyScale')
   const gapTo = c => Math.hypot(Math.max(c.box[0] - cam.x, cam.x - c.box[2], 0), Math.max(c.box[1] - cam.y, cam.y - c.box[3], 0))
   const city = cam.z > .012 && map.cities.reduce((a, c) => gapTo(c) < gapTo(a) ? c : a)
   if (city && !city.land && !city.loading && gapTo(city) < vw / cam.z) {
@@ -467,13 +495,24 @@ function drawSprites() {
   gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
 }
 
-function drawClouds(now) { // thick from high up, gone before single towns fill the view
+// The uniforms clouds and falling weather share: where the screen lies on the map and in the weather picture.
+function skyUniforms({ p, u }) {
+  gl.useProgram(p); gl.uniform1f(u.uPx, 1 / (cam.z * dpr)); gl.uniform2f(u.uRes, canvas.width, canvas.height)
+  for (const [b, pos, scale] of [[map.box, 'uLandPos', 'uLandScale'], [SKY.box, 'uSkyPos', 'uSkyScale']]) { gl.uniform2f(u[pos], (cam.x - b[0]) / (b[2] - b[0]), (b[3] - cam.y) / (b[3] - b[1])); gl.uniform2f(u[scale], 1 / (b[2] - b[0]), -1 / (b[3] - b[1])) }
+  [[noise, 'uNoise'], [maskTex, 'uMask'], [skyTex, 'uSky']].forEach(([tex, name], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); if (u[name]) gl.uniform1i(u[name], i) })
+}
+const drift = [0, 0]
+function drawClouds(dt) { // thick from high up, gone before single towns fill the view
+  const frac = v => v - Math.floor(v), at = []
+  drift[0] += sky.wind[0] * 60 * dt; drift[1] += sky.wind[1] * 60 * dt // real direction, hurried so it can be seen
   const fade = clamp(Math.log2(.015 / cam.z) / 1.3, 0, 1); if (!fade) return
-  const u = cloudP.u, frac = v => v - Math.floor(v), t = now / 1000, at = []
-  for (const [size, vx, vy] of [[290000, 900, 250], [470000, 600, -150], [90000, 1100, 300]]) at.push(frac((cam.x - t * vx) / size), frac((cam.y - t * vy) / size))
-  gl.useProgram(cloudP.p); gl.uniform2fv(u.uAt, at); gl.uniform1f(u.uFade, fade); gl.uniform1f(u.uPx, 1 / (cam.z * dpr)); gl.uniform2f(u.uRes, canvas.width, canvas.height)
-  gl.uniform2f(u.uLandPos, (cam.x - W) / (E - W), (N - cam.y) / (N - SOUTH)); gl.uniform2f(u.uLandScale, 1 / (E - W), -1 / (N - SOUTH));
-  [[noise, 'uNoise'], [maskTex, 'uMask']].forEach(([tex, name], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(u[name], i) })
+  for (const [size, v] of [[290000, 1], [470000, .7], [90000, 1.25]]) at.push(frac((cam.x - drift[0] * v) / size), frac((cam.y - drift[1] * v) / size))
+  skyUniforms(cloudP); gl.uniform2fv(cloudP.u.uAt, at); gl.uniform1f(cloudP.u.uFade, fade)
+  gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3)
+}
+function drawFall(now) {
+  if (!sky.wet) return
+  skyUniforms(fallP); gl.uniform1f(fallP.u.uTime, now / 1000 % 3600); gl.uniform1f(fallP.u.uDpr, dpr); gl.uniform1f(fallP.u.uSlant, clamp(sky.wind[0] / 60, -.6, .6))
   gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3)
 }
 
@@ -504,6 +543,7 @@ onSetting(light); setInterval(light, 60000)
 function hud() {
   $('scouts').textContent = scoutCount; $('rams').textContent = buses.size
   $('ships').textContent = [...ships.values()].filter(s => explored(s.x, s.y)).length
+  $('works').textContent = works.length
   $('sensors').textContent = sensorsTotal ? `${sensorsLive} / ${sensorsTotal}` : '…'; $('when').textContent = newest ? ago(newest) : '…'
   panel(); minimap()
   ridersInView(units.filter(u => u.l), cam.z, vw)
@@ -520,15 +560,17 @@ function frame(now) {
     cam.x = lerp(from.x, to.x, k); cam.y = lerp(from.y, to.y, k); if (flight.t === 1) flight = null
   }
   items = []; units = []
-  scenery(); townsAndLabels(); riders(dt, now); rams(now); fleet(now)
+  sites(now); scenery(); townsAndLabels(); riders(dt, now); rams(now); fleet(now)
   const u = selected && units.find(u => u.key === selected)
-  if (u) { ink.strokeStyle = '#fff'; ink.lineWidth = 1.5; ink.beginPath(); ink.ellipse(u.sx, u.sy, (u.ship ? 62 : u.b ? 46 : 24) * u.k, (u.ship ? 31 : u.b ? 23 : 12) * u.k, 0, 0, 7); ink.stroke() }
-  drawGround(now); drawSprites(); drawClouds(now)
+  if (u) { ink.strokeStyle = '#fff'; ink.lineWidth = 1.5; ink.beginPath(); ink.ellipse(u.sx, u.sy, (u.ship || u.w ? 62 : u.b ? 46 : 24) * u.k, (u.ship || u.w ? 31 : u.b ? 23 : 12) * u.k, 0, 0, 7); ink.stroke() }
+  drawGround(now); drawSprites(); drawClouds(dt); drawFall(now)
   if (now - hudAt > 400) { hudAt = now; hud() }
   requestAnimationFrame(frame)
 }
 poll('/api/roads', 60000, applySensors, 'Road sensors')
 poll('/api/buses', BUS_EVERY, d => track(buses, d.buses, { glide: BUS_EVERY * 1.15, jump: 1500 }), 'Buses')
 poll(SHIPS_URL, 60000, d => track(ships, parseShips(d), { glide: 180000, jump: 9000, steer: true }), 'Ships')
+poll('/api/works', 300000, applyWorks, 'Roadworks')
+poll(WEATHER_URL, 900000, d => { report = parseWeather(d); applySky() }, 'Weather')
 $('loading').remove()
 requestAnimationFrame(frame)

@@ -12,7 +12,7 @@ vec4 broad(vec2 p) { return mix(texture(uNoise, uOff[2] + p * uLod.x / 1792.), t
 export const terrainVS = HEAD + `void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`
 
 export const terrainFS = HEAD + NOISE + `
-uniform sampler2D uLand, uMask, uCity;
+uniform sampler2D uLand, uMask, uCity, uHill, uSky; uniform vec2 uSkyPos, uSkyScale;
 uniform vec2 uLandPos, uLandScale, uCityPos, uCityScale, uField[2];
 uniform float uCityOn, uPx, uTime; // uPx = metres per screen pixel
 out vec4 o;
@@ -50,6 +50,11 @@ void main() {
   col = mix(col, town, built * .9);
   col *= .74 + .30 * n.r + .22 * n.g;
 
+  float snow = smoothstep(.0, .3, texture(uSky, uSkyPos + m * uSkyScale).a) * (.72 + .5 * (b.g - .3)) * (1. - .35 * forest);
+  col = mix(col, vec3(.88, .92, .98) * (.84 + .22 * n.r), clamp(snow, 0., .92));
+  float hill = (texture(uHill, uLandPos + m * uLandScale).r - .5) * 2.; // sunlit slopes are warm and bright, the far sides cool and dark
+  col *= hill > 0. ? 1. + hill * vec3(.62, .56, .36) : 1. + hill * vec3(.78, .71, .56);
+
   // Sandy shore, foam line, then water that darkens away from the bank.
   float w = water + (n.b - .5) * .10;
   col = mix(col, vec3(.86, .74, .53) * (.86 + .22 * n.r), smoothstep(.16, .34, w));
@@ -68,17 +73,43 @@ void main() {
   o = vec4(mix(dimmed, col, smoothstep(.84, .93, k)), 1.);
 }`
 
+// Rain and snow where they really fall, drawn over everything. Sizes are in CSS pixels.
+export const fallFS = HEAD + `
+uniform sampler2D uMask, uSky; uniform vec2 uRes, uLandPos, uLandScale, uSkyPos, uSkyScale; uniform float uPx, uTime, uDpr, uSlant; out vec4 o;
+float h21(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+void main() {
+  vec2 m = (gl_FragCoord.xy - uRes * .5) * vec2(1., 2.) * uPx, p = gl_FragCoord.xy / uDpr;
+  vec4 sky = texture(uSky, uSkyPos + m * uSkyScale);
+  float seen = smoothstep(.3, .9, texture(uMask, uLandPos + m * uLandScale).r), rain = 0., snow = 0.;
+  if (seen * (sky.g + sky.b) < .01) discard;
+  for (float i = 0.; i < 3.; i++) {
+    float size = 1. + i * .45;
+    vec2 q = vec2(p.x - p.y * uSlant, p.y) / size; // streaks lean with the wind
+    float c = floor(q.x / 9.), y = q.y / 70. + uTime * (7. + i + h21(vec2(c, i)) * 2.) + h21(vec2(c, i + 9.)) * 50.;
+    float x = abs(fract(q.x / 9.) - .5) * 9., f = fract(y);
+    rain += step(h21(vec2(c + i * 71., mod(floor(y), 997.))), sky.g * .55) * smoothstep(1.0, .2, x) * smoothstep(0., .05, f) * smoothstep(.34, .05, f);
+    vec2 s = vec2(p.x - p.y * uSlant * .6 + sin(uTime * .9 + p.y / 60. + i * 2.) * 7., p.y + uTime * (42. + i * 20.)) / (24. * size), id = floor(s);
+    vec2 at = .2 + .6 * vec2(h21(mod(id, 991.) + i * 13.), h21(mod(id, 983.) + i * 29. + 5.));
+    snow += step(h21(mod(id, 977.) + i * 41. + 17.), sky.b * .9) * smoothstep(1.9, .7, length((fract(s) - at) * 24. * size) / (.7 + .3 * size));
+  }
+  float a = clamp(rain * .42, 0., .6), w = clamp(snow * .92, 0., .95), veil = sky.g * .16 + sky.b * .10;
+  vec4 c = vec4(mix(vec3(.16, .20, .28), vec3(.75, .80, .88), sky.b / (sky.g + sky.b)) * veil, veil);
+  c = vec4(vec3(.74, .82, .92) * a, a) + c * (1. - a); c = vec4(vec3(1.) * w, w) + c * (1. - w);
+  o = c * seen;
+}`
+
 // Drifting clouds with soft shadows, seen from high up. uAt = camera in noise tiles at three sizes.
 export const cloudFS = HEAD + `
-uniform sampler2D uNoise, uMask; uniform vec2 uRes, uAt[3], uLandPos, uLandScale; uniform float uPx, uFade; out vec4 o;
-float cover(vec2 m) {
+uniform sampler2D uNoise, uMask, uSky; uniform vec2 uRes, uAt[3], uLandPos, uLandScale, uSkyPos, uSkyScale; uniform float uPx, uFade; out vec4 o;
+float cover(vec2 m) { // the cloudier it really is, the fewer gaps
   float n = texture(uNoise, uAt[0] + m / 290000.).b * .55 + texture(uNoise, uAt[1] + m / 470000.).a * .45 + (texture(uNoise, uAt[2] + m / 90000.).b - .5) * .22;
-  return smoothstep(.50, .76, n);
+  float from = mix(.86, .43, texture(uSky, uSkyPos + m * uSkyScale).r);
+  return smoothstep(from, from + .26, n);
 }
 void main() {
   vec2 m = (gl_FragCoord.xy - uRes * .5) * vec2(1., 2.) * uPx;
   float a = cover(m), lit = cover(m + vec2(5000., 9000.)), shadow = cover(m + vec2(9000., 22000.)) * .30;
-  vec3 c = mix(vec3(1.), vec3(.74, .78, .86), lit * a); a *= .62;
+  vec3 c = mix(vec3(1.), vec3(.74, .78, .86), lit * a); a *= mix(.66, .42, texture(uSky, uSkyPos + m * uSkyScale).r); // a grey sky is thinner, so the map stays readable
   float seen = smoothstep(.1, .75, texture(uMask, uLandPos + m * uLandScale).r) * uFade; // none over unexplored black
   o = vec4(c * a, a + shadow * (1. - a)) * seen;
 }`
@@ -107,5 +138,5 @@ void main() {
 }`
 
 export const spriteFS = HEAD + `
-in vec2 vUV; in float vA; flat in int vTex; uniform sampler2D uT0, uT1, uT2, uT3; out vec4 o;
-void main() { vec2 dx = dFdx(vUV), dy = dFdy(vUV); o = (vTex == 0 ? textureGrad(uT0, vUV, dx, dy) : vTex == 1 ? textureGrad(uT1, vUV, dx, dy) : vTex == 2 ? textureGrad(uT2, vUV, dx, dy) : textureGrad(uT3, vUV, dx, dy)) * vA; }`
+in vec2 vUV; in float vA; flat in int vTex; uniform sampler2D uT0, uT1, uT2, uT3, uT4; out vec4 o;
+void main() { vec2 dx = dFdx(vUV), dy = dFdy(vUV); o = (vTex == 0 ? textureGrad(uT0, vUV, dx, dy) : vTex == 1 ? textureGrad(uT1, vUV, dx, dy) : vTex == 2 ? textureGrad(uT2, vUV, dx, dy) : vTex == 3 ? textureGrad(uT3, vUV, dx, dy) : textureGrad(uT4, vUV, dx, dy)) * vA; }`

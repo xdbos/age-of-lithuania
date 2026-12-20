@@ -388,6 +388,39 @@ const SHIPS = [
     castleDeck(-35, 15, 13, 15, 8, DARKPLANK), mast(4, 8, 52), lateen(52, 42, 4, 18, M(0xffffff, sailTex(lt ? '#b3202a' : '#8f2626', lt ? 0 : LINEN, lt))), pennant(4, 60, lt, 0x8f2626), rot(mesh(new T.ConeGeometry(3, 18, 10), STEEL, 51, 3.5, 0), 0, 0, -Math.PI / 2)),
 ]
 
+// --- roadworks -------------------------------------------------------------
+function site(stage) { // a square building going up: 0 foundation, 1 walls, 2 roof frame
+  const A = 31, g = [box(70, .8, 70, M(0x8a6a45, cloth), 0, .4, 0)], H = [7, 19, 27][stage], WALL = stage ? PLASTER : STONE
+  for (const s of [-1, 1]) {
+    g.push(tbox(A * 2, 5, 5, STONE, 0, 2.5, s * A), tbox(5, 5, A * 2, STONE, s * A, 2.5, 0)) // stone footing all the way round
+    if (stage) g.push(tbox(A * 2 - 4, H - 5, 3, WALL, 0, (H + 5) / 2, s * A), tbox(3, H - 5, A * 2 - 4, WALL, s * A, (H + 5) / 2, 0))
+    for (const t of [-1, 0, 1]) { // scaffold poles with two rails and a walkway
+      const top = [26, 36, 44][stage] + R(-2, 2)
+      g.push(cyl(1.2, 1.5, top, WOOD, t * (A + 6), top / 2, s * (A + 6), 7)); if (!t) g.push(cyl(1.2, 1.5, top, WOOD, s * (A + 6), top / 2, 0, 7))
+    }
+    for (const y of stage ? [16, 31] : [13, 22]) g.push(bar([-A - 9, y, s * (A + 6)], [A + 9, y + 1, s * (A + 6)], 1, WOOD), bar([s * (A + 6), y + 1, -A - 9], [s * (A + 6), y, A + 9], 1, WOOD))
+    g.push(bar([-A - 6, 2, s * (A + 7)], [0, [22, 31, 31][stage], s * (A + 7)], .9, DWOOD), bar([s * (A + 7), 2, A + 6], [s * (A + 7), [22, 31, 31][stage], 0], .9, DWOOD))
+    if (stage) g.push(box(A * 2 + 8, 1.2, 6, PLANK, 0, 17, s * (A + 4)))
+  }
+  if (stage === 2) {
+    for (let i = 0; i < 6; i++) { const x = (i / 5 - .5) * A * 2; g.push(bar([x, H, -A - 2], [x, H + 23, 0], 1.3, DWOOD), bar([x, H, A + 2], [x, H + 23, 0], 1.3, DWOOD)) }
+    g.push(bar([-A - 3, H + 23, 0], [A + 3, H + 23, 0], 1.6, DWOOD), bar([-A, H + 11, A * .52], [A, H + 11, A * .52], 1, WOOD))
+  } else for (let i = 0; i < 5; i++) g.push(bar([-16 + i * 5, 2 + i % 2 * 2, -14], [-12 + i * 5, 2 + i % 2 * 2, 16], 1.8, WOOD)) // timber waiting inside
+  for (let i = 0; i < 5; i++) g.push(tbox(7, 5, 6, STONE, 12 + i % 3 * 8, i < 3 ? 2.5 : 7.5, A + 17 + (i % 2) * 2))
+  return turn(grp(g), Math.PI / 4)
+}
+function builder(look, ph) { // a villager swinging a hammer; the blow lands at ph = 0
+  const C = M([0x2f62b8, 0xb5432a][look], cloth), skin = M(0xc98f66), legs = M(0x5a4630), hair = M([0x3a2415, 0x8a4a1c][look])
+  const up = ph < .65 ? Math.sin(ph / .65 * Math.PI / 2) : Math.cos((ph - .65) / .35 * Math.PI / 2), lean = -.28 + up * .3 // slow lift, quick blow
+  const arm = at(grp(bar([0, 0, 0], [9, -1, 0], 1.7, skin), bar([8, -5, 0], [10, 13, 0], .9, WOOD), box(9, 5, 5, STEEL, 10, 13, 0)), 1, 25, 5); arm.rotation.z = -1.25 + up * 2.1
+  const body = grp(cyl(4, 5, 13, C, 0, 20, 0), cyl(5, 6.5, look ? 12 : 6, C, 0, look ? 10 : 13, 0), box(10.5, 1.8, 9, DWOOD, 0, 15.5, 0), ball(3.7, skin, 1, 31.5, 0), ball(4, hair, 0, 33, 0, 1, .8, 1.02), look ? ball(2.4, hair, -4, 31, 0) : cyl(4.3, 5.4, 1.4, M(0xb0935a), .6, 34, 0),
+    ball(2.4, C, 0, 25, 5), ball(2.4, C, 0, 25, -5), bar([0, 25, -5], [8, 18, -4], 1.6, skin), arm)
+  body.rotation.z = lean
+  return turn(grp(bar([1, 14, 3], [4, 1, 4], 2, legs), bar([-1, 14, -3], [-4, 1, -4], 2, legs), box(5, 2, 3, DARK, 5, 1, 4), box(5, 2, 3, DARK, -3, 1, -4), body), .55)
+}
+const palisade = () => grp(Array.from({ length: 11 }, (_, i) => { const z = i * 6.4 - 32, h = R(25, 31), c = M(shade('#8a5f36', R(.75, 1.15))); return [cyl(3, 3.3, h, c, 0, h / 2, z, 9), mesh(new T.ConeGeometry(3, 8, 9), c, 0, h + 4, z)] }),
+  [9, 20].map(y => bar([3, y, -35], [3, y, 35], 1.3, DWOOD)), [-22, 22].map(z => bar([-2, 20, z], [-15, 0, z], 1.4, DWOOD)))
+
 // --- sheets ----------------------------------------------------------------
 const sheet = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')] }
 const save = async (c, name, q) => post('/' + name, await new Promise(r => c.toBlob(r, 'image/webp', q)))
@@ -426,5 +459,12 @@ if (!only || only === 'ship') { // 6 ships x foreign or Lithuania-bound x 16 dir
     for (let d = 0; d < 16; d++) { m.rotation.y = d * Math.PI / 8; const i = (k * 2 + lt) * 16 + d; shoot(m, 160, 160, 52, g, i % 16 * 160, (i >> 4) * 160) }
   }
   await save(c, 'ships.webp', .9)
+}
+if (!only || only === 'work') { // 3 building stages, 8 palisade directions, then 2 builders x 8 frames
+  const [c, g] = sheet(1152, 336)
+  for (let s = 0; s < 3; s++) shoot(site(s), 160, 144, 50, g, s * 160, 0)
+  for (let d = 0; d < 8; d++) shoot(turn(palisade(), d * Math.PI / 8), 112, 112, 38, g, d * 112, 144)
+  for (let n = 0; n < 16; n++) shoot(builder(n >> 3, (n & 7) / 8), 72, 80, 20, g, n * 72, 256)
+  await save(c, 'works.webp', .92)
 }
 await post('/done')

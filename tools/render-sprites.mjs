@@ -1,5 +1,5 @@
 // Renders the 3D models in sprites.js into sprite sheets, using a headless Chrome or Edge.
-// Usage: node tools/render-sprites.mjs [static|scout|ram|ship]
+// Usage: node tools/render-sprites.mjs [static|scout|ram|ship|work]
 import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'

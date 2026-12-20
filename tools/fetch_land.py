@@ -44,3 +44,18 @@ def go(k):
                     o=np.zeros((H,W),'float32'); reproject((a==c).astype('float32'),o,src_transform=t,src_crs=d.crs,dst_transform=T,dst_crs='EPSG:3346',resampling=Resampling.average); out[i]+=o
     np.savez_compressed(f'src/land_{k}.npz',a=(out.clip(0,1)*255).astype('uint8'),box=(x0,y0,x1,y1)); print(k,W,H,flush=True)
 with ThreadPoolExecutor(3) as p: list(p.map(go,C))
+
+# Heights at 100 m, from the Copernicus 30 m elevation model. Open sea has no files and stays at 0.
+def high(t):
+    n=f"Copernicus_DSM_COG_10_N{t[0]:02}_00_E{t[1]:03}_00_DEM"; o=np.full((h,w),np.nan,'float32')
+    try:
+        with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR'):
+            with rasterio.open(f"/vsicurl/https://copernicus-dem-30m.s3.amazonaws.com/{n}/{n}.tif",overview_level=0) as d:
+                reproject(d.read(1),o,src_transform=d.transform,src_crs=d.crs,dst_transform=T100,dst_crs='EPSG:3346',resampling=Resampling.bilinear,dst_nodata=np.nan)
+    except rasterio.errors.RasterioIOError as e: print(t,'no file:',str(e)[:80],flush=True)
+    return o
+w,h,T100=(682000-300000)//100,(6260000-5970000)//100,from_origin(300000,6260000,100,100)
+heights=np.full((h,w),np.nan,'float32')
+with ThreadPoolExecutor(6) as p:
+    for o in p.map(high,[(la,lo) for la in range(53,57) for lo in range(20,28)]): heights=np.where(np.isnan(heights),o,heights)
+np.save('src/heights.npy',np.nan_to_num(heights)); print('heights',np.nanmin(heights),np.nanmax(heights),'missing',float(np.isnan(heights).mean()))

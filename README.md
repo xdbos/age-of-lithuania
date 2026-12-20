@@ -23,6 +23,8 @@ Drag to move, scroll to zoom, click a unit to see what it really is.
 | Fishing ships | Fishing and pleasure boats | Real position |
 | Galleys | Tugs, pilots, service vessels | Real position |
 | War galleys | Navy ships | Real position |
+| Villager hammering at a building site | Roadworks on a state road | Live notice; the building rises as the planned end date comes closer |
+| Palisade across a road | Closed road | Live notice |
 
 Buses: Vilnius, Kaunas, Klaipėda, Panevėžys, Alytus, Druskininkai. No public feed was found for Šiauliai.
 Scout factions are decoration. They do not show where a vehicle is from.
@@ -40,6 +42,15 @@ Then open http://localhost:8080.
 Ships come from https://openwaters.io/ais/, read directly by the page every minute. No account or key needed.
 It is free for personal use only: a commercial or ad-supported site needs their paid plan.
 Ships with the Lithuanian flag report a Lithuanian destination.
+
+## Weather
+
+Clouds, wind, rain, snowfall and snow on the ground come from https://open-meteo.com/, read directly by the page every 15 minutes at 48 places.
+It is free for non-commercial use only. Turn it off under Settings.
+
+## Hills
+
+Slopes are lit from the right. Lithuania is quite flat, so the relief is strongly exaggerated. The ground itself stays flat.
 
 ## Night
 
@@ -63,5 +74,5 @@ Files in `public/sound` are never uploaded, so the public version plays the buil
 
 ## Credits
 
-Roads © OpenStreetMap contributors (ODbL). Land cover © ESA WorldCover 2021 (CC BY 4.0). Live data: eismoinfo.lt, stops.lt, [Open Waters AIS](https://openwaters.io/ais/), [AISHub](https://www.aishub.net).
+Roads © OpenStreetMap contributors (ODbL). Land cover © ESA WorldCover 2021 (CC BY 4.0). Heights produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Live data: eismoinfo.lt, roadworks from Via Lietuva (CC BY 4.0), stops.lt, weather from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), [Open Waters AIS](https://openwaters.io/ais/), [AISHub](https://www.aishub.net).
 All artwork is original. This is a fan project, not affiliated with or endorsed by Microsoft.

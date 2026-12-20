@@ -10,6 +10,12 @@ export function toLKS(lat, lon) {
   ]
 }
 
+export function fromLKS(x, y) { // the reverse, by correcting a guess until it fits
+  let lat = y / 111200, lon = 24 + (x - 500000) / 64000
+  for (let i = 0; i < 6; i++) { const [a, b] = toLKS(lat, lon); lat += (y - b) / 111300; lon += (x - a) / 64000 }
+  return [lat, lon]
+}
+
 // Which of the 16 sprite directions faces along (dx east, dy north).
 export const sixteenth = (dx, dy) => (Math.round(Math.atan2(dy, dx) / (Math.PI / 8)) + 16) % 16
 

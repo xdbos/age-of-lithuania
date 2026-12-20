@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as synth from './public/synth.js'
-import { parseBuses, parseSensors, secondsOfDay } from './feeds.mjs'
+import { parseBuses, parseSensors, parseWorks, secondsOfDay } from './feeds.mjs'
+import { parseWeather, SKY } from './public/weather.js'
 import { pickSounds } from './server.mjs'
 import { boundForLithuania, parseShips, shipKind } from './public/ships.js'
-import { toLKS, sixteenth, darkness } from './public/geo.js'
+import { toLKS, fromLKS, sixteenth, darkness } from './public/geo.js'
 
 test('buses: keeps running ones, drops depot and stale ones', () => {
   const csv = `\uFEFFTransportas,Marsrutas,ReisoID,MasinosNumeris,Ilguma,Platuma,Greitis,Azimutas,ReisoPradziaMinutemis,NuokrypisSekundemis,MatavimoLaikas,MasinosTipas,KryptiesTipas,KryptiesPavadinimas,
@@ -76,4 +77,26 @@ test('ships: kinds and destinations', () => {
   assert.deepEqual([30, 35, 52, 60, 79, 80, 0, undefined].map(t => shipKind(t)[0]), [3, 5, 4, 2, 0, 1, 0, 0])
   for (const to of ['LTKLJ', 'LT KLJ', 'KLAIPEDA', 'DE KEL>LT KLJ', 'Butinge']) assert.ok(boundForLithuania(to), to)
   for (const to of ['LT KLJ > FI SKV', 'SEKAN', 'ALTONA', '', undefined]) assert.ok(!boundForLithuania(to), String(to))
+})
+
+test('geo: LKS94 converts back to latitude and longitude', () => {
+  for (const [lat, lon] of [[54.687, 25.28], [55.708, 21.137], [56.4, 20.6], [53.9, 26.8]]) { const [a, b] = fromLKS(...toLKS(lat, lon)); assert.ok(Math.abs(a - lat) < 1e-5 && Math.abs(b - lon) < 1e-5, `${a} ${b}`) }
+})
+
+test('roadworks: keeps current works and closures only', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z'), r = o => ({ _id: 'a', type: 'CONSTRUCTION', startTime: '2026-12-01T00:00:00+02:00', endTime: '2026-12-31T23:00:00+02:00', location: { polyline: '55.0 24.0 55.0 24.1 55.0 24.2', street: 'A1' }, restrictions: [{ restrictionType: 'speedLimit', value: 50 }], ...o })
+  const [a, ...none] = parseWorks([r(), r({ startTime: '2027-01-01T00:00:00+02:00' }), r({ endTime: '2026-12-19T23:00:00+02:00' }), r({ location: { polyline: null } }), r({ location: null }), r({ type: 'HAZARD' })], now)
+  assert.deepEqual([a.work, a.closed, a.lat, a.lon, a.dy, a.limit, none.length], [true, false, 55, 24.1, 0, 50, 0]); assert.ok(a.dx > 0)
+  const [b] = parseWorks([r({ type: 'HAZARD', endTime: null, restrictions: [{ restrictionType: 'roadClosed' }] })], now)
+  assert.deepEqual([b.work, b.closed], [false, true], 'a closure without an end date still counts')
+})
+
+test('weather: rain, snow and wind direction', () => {
+  const calm = { cloud_cover: 0, rain: 0, showers: 0, snowfall: 0, snow_depth: 0, wind_speed_10m: 0, wind_direction_10m: 0 }, list = Array.from({ length: SKY.w * SKY.h }, () => ({ current: { ...calm } }))
+  assert.equal(parseWeather(list).wet, false)
+  Object.assign(list[1].current, { cloud_cover: 100, showers: .1, snow_depth: .5 }); list.forEach(p => Object.assign(p.current, { wind_speed_10m: 20, wind_direction_10m: 270 }))
+  const { pixels, wind, wet } = parseWeather(list)
+  assert.deepEqual([pixels[4], pixels[5] > 70, pixels[6], pixels[7], wet], [255, true, 0, 255, true])
+  assert.ok(wind[0] > 19.9 && Math.abs(wind[1]) < .01, 'a west wind blows towards the east')
+  assert.throws(() => parseWeather({ error: true }))
 })

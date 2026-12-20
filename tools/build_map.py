@@ -1,6 +1,6 @@
 """Turns the raw downloads into public/data. Usage: python tools/build_map.py <folder with raw files>
 
-Raw files: OpenStreetMap extracts from Overpass (border, roads, rivers, places, city_<name>.json) and
+Raw files: Copernicus heights (heights.npy), OpenStreetMap extracts from Overpass (border, roads, rivers, places, city_<name>.json) and
 ESA WorldCover 2021 resampled to LKS94 (land.npy at 100 m, land_<name>.npz at 20 m).
 Needs: numpy, pillow, pyproj, rasterio. All output coordinates are LKS94 metres.
 """
@@ -143,6 +143,19 @@ fog = np.asarray(mask.filter(ImageFilter.GaussianBlur(38)), "float32") / 255
 inside = np.where(inside > .5, 1, np.clip(fog * 1.6, 0, .8)) * 255  # 1 inside, then a ramp that fades into the dark
 inside = np.asarray(Image.fromarray(inside.astype("uint8")).filter(ImageFilter.GaussianBlur(2)))
 save_land("land", [pad(half(land == 10)), pad(half(land == 40)), pad(water), pad(half(land == 50)), inside])
+
+# --- hills: how much each slope faces the light, 128 = flat. Light comes from the right, like on the sprites. ---
+def blur(a, s):
+    k = np.exp(-.5 * (np.arange(-3 * s, 3 * s + 1) / s) ** 2); k /= k.sum(); r = len(k) // 2
+    for ax in (0, 1):
+        p = np.pad(a, [(r, r) if i == ax else (0, 0) for i in (0, 1)], mode="edge"); n = a.shape[ax]
+        a = sum(w * np.take(p, range(i, i + n), axis=ax) for i, w in enumerate(k)).astype("float32")
+    return a
+ground_h = np.load(f"{SRC}/heights.npy") - 13 * blur((land == 10).astype("float32"), 1)  # the model includes treetops
+def facing(a): gy, gx = np.gradient(a, 100); return -(gx * .87 - gy * .5)
+slope = facing(blur(ground_h, 2)) * 9 + facing(blur(ground_h, 8)) * 38
+shade = (np.tanh(slope) * 127 + 128).reshape(land.shape[0] // 2, 2, land.shape[1] // 2, 2).mean((1, 3))
+Image.fromarray(np.pad(shade, ((PAD, PAD), (WEST, PAD)), constant_values=128).astype("uint8")).save(f"{OUT}/hills.webp", quality=85, method=6)
 
 # --- cities --------------------------------------------------------------------
 cities = []
