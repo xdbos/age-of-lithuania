@@ -1,0 +1,14 @@
+{
+  "name": "age-of-lithuania",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "deploy": "npx wrangler@4 deploy",
+    "sprites": "node tools/render-sprites.mjs"
+  },
+  "devDependencies": {
+    "three": "^0.180.0"
+  }
+}

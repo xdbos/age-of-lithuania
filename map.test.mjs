@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as synth from './public/synth.js'
+import { parseBuses, parseSensors, secondsOfDay } from './feeds.mjs'
+import { pickSounds } from './server.mjs'
+import { boundForLithuania, parseShips, shipKind } from './public/ships.js'
+import { toLKS, sixteenth, darkness } from './public/geo.js'
+
+test('buses: keeps running ones, drops depot and stale ones', () => {
+  const csv = `\uFEFFTransportas,Marsrutas,ReisoID,MasinosNumeris,Ilguma,Platuma,Greitis,Azimutas,ReisoPradziaMinutemis,NuokrypisSekundemis,MatavimoLaikas,MasinosTipas,KryptiesTipas,KryptiesPavadinimas,
+Troleibusai,16,1,1701,25280000,54690000,31,90,,,40,Z,A>B,Stotis,
+Autobusai,,1,12,25280000,54690000,31,90,,,40,Z,A>B,Parkas,
+Autobusai,3G,1,13,25280000,54690000,31,90,,,39000,Z,A>B,Centras,
+Autobusai,4G,1,14,0,0,31,90,,,40,Z,A>B,Centras,`
+  const got = parseBuses(csv, 'Vilnius', 50)
+  assert.equal(got.length, 1)
+  assert.deepEqual([got[0].route, got[0].trolley, got[0].lat, got[0].to], ['16', true, 54.69, 'Stotis'])
+  assert.equal(parseBuses(csv.replace(',,,40,', ',,,86390,'), 'Vilnius', 20)[0].route, '16', 'readings from just before midnight count')
+})
+
+test('buses: Panevėžys has no header, empty feeds are fine', () => {
+  const [b] = parseBuses('2,7,24378302,55715076,20,326,,2186,\n2,,24378094,55715057,0,284,,2187,', 'Panevėžys', 0)
+  assert.deepEqual([b.route, b.trolley, b.heading, b.lon], ['7', false, 326, 24.378302])
+  assert.deepEqual(parseBuses('', 'Kaunas', 0), [])
+})
+
+test('sensors: per-hour flow, direction, and dead sensors dropped', () => {
+  const seg = { numberOfVehicles: 10, averageSpeed: 80, startX: 0, startY: 0, endX: 10, endY: 0 }
+  const s = { name: 'a', roadNr: 'A1', timeInterval: 15, date: '2026-12-20T12:00:00+02:00', roadSegments: [{ ...seg, direction: 'FORWARD' }, { ...seg, direction: 'BACKWARD' }] }
+  const got = parseSensors([s, { ...s, date: '2026-12-15T12:00:00+02:00' }, { ...s, date: null }], Date.parse('2026-12-20T12:20:00+02:00'))
+  assert.equal(got.length, 1)
+  assert.deepEqual(got[0].lanes.map(l => [l.perHour, l.dx]), [[40, 10], [40, -10]])
+})
+
+test('seconds of day uses Lithuanian time', () => assert.equal(secondsOfDay(new Date('2026-12-20T22:00:05Z')), 5))
+
+test('LKS94 projection matches the sensor feed and pyproj', () => {
+  const [x, y] = toLKS(54.6868, 25.2908)
+  assert.ok(Math.abs(x - 583226.833) < .01 && Math.abs(y - 6061917.270) < .01, `${x} ${y}`)
+})
+
+test('sprite direction: 0 east, 4 north, 8 west, 12 south', () => assert.deepEqual([[1, 0], [0, 1], [-1, 0], [0, -1]].map(d => sixteenth(...d)), [0, 4, 8, 12]))
+
+test('own sound files are found by name, anything else is ignored', () =>
+  assert.deepEqual(pickSounds(['README.txt', 'Theme.MP3', 'jingle.ogg', 'theme.exe', 'old-theme.mp3']), { theme: 'sound/Theme.MP3', jingle: 'sound/jingle.ogg' }))
+
+test('built-in sounds: audible, never clipping, and the theme loops without a click', () => {
+  for (const name of ['jingle', 'theme', 'hooves']) for (const ch of synth[name](22050)) {
+    let peak = 0, sum = 0; for (const v of ch) { peak = Math.max(peak, Math.abs(v)); sum += v * v }
+    assert.ok(peak > .3 && peak <= .81 && Math.sqrt(sum / ch.length) > .015, `${name} ${peak} ${Math.sqrt(sum / ch.length)}`)
+    if (name === 'theme') assert.ok(Math.abs(ch[0] - ch.at(-1)) < .2, 'seam')
+  }
+})
+
+test('darkness follows the sun over Lithuania', () => {
+  const at = t => darkness(new Date(t))
+  assert.equal(at('2026-12-20T02:30+02:00'), 1); assert.equal(at('2026-12-20T12:15+02:00'), 0)
+  assert.equal(at('2026-06-21T21:00+03:00'), 0, 'midsummer evening is still light')
+  assert.equal(at('2026-12-20T18:00+02:00'), 1, 'midwinter evening is dark')
+  const sunset = at('2026-12-20T15:56+02:00'); assert.ok(sunset > .2 && sunset < .4, `sunset ${sunset}`)
+})
+
+test('ships: moving ships point along their course, resting ones along their bow, gaps are tolerated', () => {
+  const ship = (mmsi, p) => ({ geometry: { coordinates: [20.9, 55.7] }, properties: { kind: 'vessel', mmsi, seen: '2026-12-20T00:58:29Z', ...p } })
+  const [a, b, c, ...rest] = parseShips({ features: [
+    ship(1, { name: 'HELGE', type: 79, sog: 11, cog: 265, heading: 250, destination: 'SE KAN > LT KLJ' }),
+    ship(2, { sog: 0, cog: 265, heading: 0, type: 80 }), ship(3, {}), { ...ship(4, {}), geometry: null }, ship(5, { kind: 'aton' }),
+  ] })
+  assert.deepEqual([a.id, a.name, a.kind, a.bound, a.heading, a.lat, a.lon], ['ship/1', 'HELGE', 0, true, 265, 55.7, 20.9])
+  assert.deepEqual([b.heading, b.kind, b.bound], [0, 1, false])
+  assert.deepEqual([c.name, c.speed, c.heading, c.to], ['Unnamed ship', 0, 0, ''])
+  assert.equal(rest.length, 0, 'buoys and ships without a position are left out')
+})
+
+test('ships: kinds and destinations', () => {
+  assert.deepEqual([30, 35, 52, 60, 79, 80, 0, undefined].map(t => shipKind(t)[0]), [3, 5, 4, 2, 0, 1, 0, 0])
+  for (const to of ['LTKLJ', 'LT KLJ', 'KLAIPEDA', 'DE KEL>LT KLJ', 'Butinge']) assert.ok(boundForLithuania(to), to)
+  for (const to of ['LT KLJ > FI SKV', 'SEKAN', 'ALTONA', '', undefined]) assert.ok(!boundForLithuania(to), String(to))
+})
