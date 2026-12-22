@@ -1,7 +1,7 @@
 """Turns the raw downloads into public/data. Usage: python tools/build_map.py <folder with raw files>
 
 Raw files: Copernicus heights (heights.npy), OpenStreetMap extracts from Overpass (border, roads, rivers, places, city_<name>.json) and
-ESA WorldCover 2021 resampled to LKS94 (land.npy at 100 m, land_<name>.npz at 20 m).
+ESA WorldCover 2021 resampled to LKS94 (land.npy at 100 m, land_<name>.npz at 20 m, land_wide.npy at 200 m).
 Needs: numpy, pillow, pyproj, rasterio. All output coordinates are LKS94 metres.
 """
 import json, math, sys
@@ -142,7 +142,10 @@ inside = np.asarray(mask, "float32") / 255
 fog = np.asarray(mask.filter(ImageFilter.GaussianBlur(38)), "float32") / 255
 inside = np.where(inside > .5, 1, np.clip(fog * 1.6, 0, .8)) * 255  # 1 inside, then a ramp that fades into the dark
 inside = np.asarray(Image.fromarray(inside.astype("uint8")).filter(ImageFilter.GaussianBlur(2)))
-save_land("land", [pad(half(land == 10)), pad(half(land == 40)), pad(water), pad(half(land == 50)), inside])
+wide = np.load(f"{SRC}/land_wide.npy").astype("float32")  # the lands around, from fetch_land_wide.py
+def framed(m, rim):
+    rim = rim.copy(); rim[PAD:PAD + m.shape[0], WEST:WEST + m.shape[1]] = m; return rim
+save_land("land", [framed(half(land == 10), wide[0]), framed(half(land == 40), wide[1]), framed(water, wide[2]), framed(half(land == 50), wide[0] * 0), inside])
 
 # --- hills: how much each slope faces the light, 128 = flat. Light comes from the right, like on the sprites. ---
 def blur(a, s):

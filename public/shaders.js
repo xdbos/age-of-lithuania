@@ -14,7 +14,7 @@ export const terrainVS = HEAD + `void main() { vec2 p = vec2((gl_VertexID << 1) 
 export const terrainFS = HEAD + NOISE + `
 uniform sampler2D uLand, uMask, uCity, uHill, uSky; uniform vec2 uSkyPos, uSkyScale;
 uniform vec2 uLandPos, uLandScale, uCityPos, uCityScale, uField[2];
-uniform float uCityOn, uPx, uTime; // uPx = metres per screen pixel
+uniform float uCityOn, uPx, uTime, uFog; // uPx = metres per screen pixel
 out vec4 o;
 float h21(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 
@@ -39,6 +39,14 @@ void main() {
     vec2 cu = uCityPos + (m + wob * min(45., 30. * uPx)) * uCityScale, e = min(cu, 1. - cu);
     land = mix(land, texture(uCity, cu), smoothstep(0., .05, min(e.x, e.y)));
   }
+  float k = texture(uMask, uLandPos + (m + wob * min(2500., 30. * uPx)) * uLandScale).r;
+  vec2 at = uLandPos + m * uLandScale, out2 = step(vec2(0.), at) * step(at, vec2(1.)); k *= out2.x * out2.y;
+  float seen = smoothstep(.84, .93, k);
+  if (uFog > .5 && seen < 1.) { // unscouted: no towns, and made-up woods and meadows where the land picture ends
+    vec2 gap = max(-at, at - 1.); float past = smoothstep(-.03, 0., max(gap.x, gap.y) + (b.b - .5) * .03);
+    land = mix(land, texture(uLand, uv + (b.gb - .5) * .05), past);
+    land.a *= seen; land = mix(land, vec4(smoothstep(.42, .58, b.r) * .9, .5 * smoothstep(.5, .6, b.a), at.x < .19 ? smoothstep(.6, .95, land.b) : 0., 0.), past * (1. - seen));
+  }
   float forest = smoothstep(.15, .85, land.r + (n.g - .5) * .3), crop = land.g, water = land.b, built = smoothstep(.22, .6, land.a);
 
   vec3 col = mix(vec3(.44, .51, .20), vec3(.60, .60, .29), smoothstep(.36, .66, b.b));
@@ -53,6 +61,7 @@ void main() {
   float snow = smoothstep(.0, .3, texture(uSky, uSkyPos + m * uSkyScale).a) * (.72 + .5 * (b.g - .3)) * (1. - .35 * forest);
   col = mix(col, vec3(.88, .92, .98) * (.84 + .22 * n.r), clamp(snow, 0., .92));
   float hill = (texture(uHill, uLandPos + m * uLandScale).r - .5) * 2.; // sunlit slopes are warm and bright, the far sides cool and dark
+  if (uFog > .5) hill *= mix(.3, 1., seen); // the heights end near the border
   col *= hill > 0. ? 1. + hill * vec3(.62, .56, .36) : 1. + hill * vec3(.78, .71, .56);
 
   // Sandy shore, foam line, then water that darkens away from the bank.
@@ -66,11 +75,10 @@ void main() {
   col = mix(col, vec3(.95, .98, 1.), (1. - smoothstep(.0, .035, abs(w - .455 - sin(uTime * .9 + b.g * 20.) * .012))) * .55 * step(.02, water));
 
   // Beyond the border: fog of war, then unexplored black.
-  float k = texture(uMask, uLandPos + (m + wob * min(2500., 30. * uPx)) * uLandScale).r;
-  vec2 out2 = step(vec2(0.), uLandPos + m * uLandScale) * step(uLandPos + m * uLandScale, vec2(1.)); k *= out2.x * out2.y;
   float g = dot(col, vec3(.3, .59, .11));
   vec3 dimmed = mix(vec3(g), col, .55) * .46 * smoothstep(.06, .6, k + (b.g - .5) * .2);
-  o = vec4(mix(dimmed, col, smoothstep(.84, .93, k)), 1.);
+  if (uFog > .5) dimmed = mix(vec3(g), col, .6) * vec3(.52, .53, .57) + vec3(.030, .034, .045) * smoothstep(.35, .7, b.g);
+  o = vec4(mix(dimmed, col, seen), 1.);
 }`
 
 // Rain and snow where they really fall, drawn over everything. Sizes are in CSS pixels.

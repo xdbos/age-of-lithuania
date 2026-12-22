@@ -538,7 +538,7 @@ function drawGround(now) {
   gl.uniform1f(u.uCityOn, near?.tex ? 1 : 0); bind(3, near?.tex || landTex, 'uCity'); place((near || map).box, 'uCityPos', 'uCityScale')
   const q = [], r = Math.SQRT1_2
   for (const k of [L, L + 1]) { const s = 2 ** k / 92, m = v => ((v % 2048) + 2048) % 2048; q.push(m((cam.x - cam.y) * r * s), m((cam.x + cam.y) * r * s)) }
-  gl.uniform2fv(u.uField, q); gl.uniform1f(u.uPx, 1 / (cam.z * dpr)); gl.uniform1f(u.uTime, now / 1000 % 3600)
+  gl.uniform2fv(u.uField, q); gl.uniform1f(u.uPx, 1 / (cam.z * dpr)); gl.uniform1f(u.uTime, now / 1000 % 3600); gl.uniform1f(u.uFog, set.fog ? 1 : 0)
   gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3)
 
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
@@ -590,11 +590,14 @@ for (const [name] of GO) {
   b.onclick = () => CENTRES[name] ? flyTo(...toLKS(...CENTRES[name]), .2) : flyTo(...HOME, minZ * 1.04)
 }
 const mini = $('mini'), MW = mini.width, MH = mini.height, mg = mini.getContext('2d'), base = new ImageData(MW, MH)
-for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) {
-  const x = lerp(W, E, i / MW), y = lerp(N, SOUTH, j / MH), c = [0, 0, 0, 0]; sample(country, x, y, c)
-  const rgb = !explored(x, y) ? [12, 10, 8] : c[2] > .4 ? [44, 110, 190] : c[0] > .45 ? [38, 74, 34] : c[3] > .3 ? [205, 80, 50] : [126, 140, 62]
-  base.data.set([...rgb, 255], (j * MW + i) * 4)
-}
+onSetting(() => {
+  for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) {
+    const x = lerp(W, E, i / MW), y = lerp(N, SOUTH, j / MH), c = [0, 0, 0, 0], dark = !explored(x, y); sample(country, x, y, c)
+    let rgb = c[2] > .4 ? [44, 110, 190] : c[0] > .45 ? [38, 74, 34] : c[3] > .3 && !dark ? [205, 80, 50] : [126, 140, 62]
+    if (dark) rgb = set.fog ? rgb.map(v => v * .4) : [12, 10, 8]
+    base.data.set([...rgb, 255], (j * MW + i) * 4)
+  }
+})
 function minimap() {
   mg.putImageData(base, 0, 0)
   const X = x => (x - W) / (E - W) * MW, Y = y => (N - y) / (N - SOUTH) * MH, [x0, y1] = toWorld(0, 0), [x1, y0] = toWorld(vw, vh)

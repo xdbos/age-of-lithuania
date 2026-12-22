@@ -70,7 +70,7 @@ Files in `public/sound` are never uploaded, so the public version plays the buil
 
 - Tests: `npm test`
 - Sprites (models are in `tools/sprites.js`): `npm install`, then `npm run sprites`. Needs Chrome or Edge.
-- Map data: `bash tools/fetch_osm.sh`, `python tools/fetch_land.py`, then `python tools/build_map.py src`. Needs numpy, pillow, pyproj and rasterio.
+- Map data: `bash tools/fetch_osm.sh`, `python tools/fetch_land.py`, `python tools/fetch_land_wide.py src`, then `python tools/build_map.py src`. Needs numpy, pillow, pyproj and rasterio.
 
 ### Close-up buildings
 
