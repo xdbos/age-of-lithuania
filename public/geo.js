@@ -16,6 +16,15 @@ export function fromLKS(x, y) { // the reverse, by correcting a guess until it f
   return [lat, lon]
 }
 
+// Which village style a region has (see STYLES in main.js); null means the usual brick towns.
+export function styleAt(lat, lon) {
+  if (lon < 21.55) return 'coast'
+  if (lon < 23.3 && lat > 55.25) return 'samogitia'
+  if (lat > 55.6) return 'north'
+  if (lat < 54.45 && lon > 23.4) return 'dzukija'
+  return null
+}
+
 // Which of the 16 sprite directions faces along (dx east, dy north).
 export const sixteenth = (dx, dy) => (Math.round(Math.atan2(dy, dx) / (Math.PI / 8)) + 16) % 16
 

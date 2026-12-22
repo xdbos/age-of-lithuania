@@ -1,5 +1,6 @@
 // Original models in the AoE2 manner: built in 3D, shot from 30 degrees above, saved as sprites.
 import * as T from 'three'
+import { LANDMARKS } from '../public/landmarks.js'
 
 const post = (u, body) => fetch(u, { method: 'POST', body })
 addEventListener('error', e => post('/log', 'ERROR ' + e.message + ' ' + e.lineno).then(() => post('/done')))
@@ -29,7 +30,7 @@ ground.receiveShadow = true
 scene.add(ground)
 const cam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4000)
 
-function shoot(obj, w, h, ay, ctx, x, y) {
+function shoot(obj, w, h, ay, ctx, x, y, k = 1) {
   gl.setSize(w * SS, h * SS, false)
   cam.left = -w / 2; cam.right = w / 2; cam.top = h - ay; cam.bottom = -ay
   cam.position.set(0, 1000, 1000 * Math.sqrt(3))
@@ -42,7 +43,7 @@ function shoot(obj, w, h, ay, ctx, x, y) {
   gl.render(scene, cam)
   scene.remove(obj)
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(gl.domElement, x, y, w, h)
+  ctx.drawImage(gl.domElement, x, y, w * k, h * k)
 }
 
 // --- materials -------------------------------------------------------------
@@ -304,7 +305,94 @@ function crosses() { // Hill of Crosses near Šiauliai
   for (let i = 0; i < 90; i++) { const a = R(0, 6.28), k = Math.sqrt(rnd()), x = Math.cos(a) * 74 * k, z = Math.sin(a) * 56 * k, h = R(12, 34), y = 22 * (1 - k * k) + 2, m = [WOOD, DWOOD, M(0xe8e0d0)][i % 3]; g.push(box(2, h, 2, m, x, y + h / 2, z), box(h * .45, 2, 2, m, x, y + h * .72, z)) }
   return grp(g)
 }
-const lighthouse = () => grp(rocks(14, 26, 11), cyl(10, 15, 96, WHITE, 0, 48, 0, 18), [24, 60].map(y => cyl(13.4 - y * .035, 14 - y * .035, 14, M(0xc8261e), 0, y, 0, 18)), cyl(14, 13, 4, DWOOD, 0, 98, 0, 18), cyl(8, 8, 14, M(0xffe9a0, null, { emissive: 0xffc040, emissiveIntensity: .8 }), 0, 107, 0, 12), pyr(24, 14, REDROOF, 114, 12))
+const lighthouse = () => grp(rocks(14, 26, 11), cyl(10, 15, 96, WHITE, 0, 48, 0, 18), cyl(14, 13, 4, DWOOD, 0, 98, 0, 18), cyl(8, 8, 14, M(0xffe9a0, null, { emissive: 0xffc040, emissiveIntensity: .8 }), 0, 107, 0, 12), pyr(24, 14, REDROOF, 114, 12))
+// --- landmarks and regional buildings ---------------------------------------
+const CREAM = M(0xf0ebdf), CONCRETE = M(0xc9c5bb), TURF = M(0x6f8a3a), WATER = M(0x4a77a0, null, { roughness: .3 }), HAY = M(0xc9a54a)
+const logs = col => canvasTex(128, (g, s) => {
+  for (let i = 0; i < 8; i++) { const y = i * 16, gr = g.createLinearGradient(0, y, 0, y + 16); gr.addColorStop(0, shade(col, .55)); gr.addColorStop(.45, shade(col, R(1.05, 1.25))); gr.addColorStop(1, shade(col, .5)); g.fillStyle = gr; g.fillRect(0, y, s, 16) }
+  grain(g, s, 300, .12)
+})
+const LOGS = M(0xffffff, logs('#7d5634')), GREYLOGS = M(0xffffff, logs('#7a6a58')), SHINGLE = M(0xffffff, planks('#5f5246')), REED = M(0xffffff, planks('#8a8068')), FIELDSTONE = M(0xffffff, stones('#8f8a80'))
+const LIT = M(0xffe9a0, null, { emissive: 0xffc040, emissiveIntensity: .35 })
+const statue = (x, y, z, s = 1, m = CREAM) => grp(cyl(1.6 * s, 2.3 * s, 7 * s, m, x, y + 3.5 * s, z, 8), ball(1.7 * s, m, x, y + 8.6 * s, z))
+const columns = (n, w, h, z, y = 0, r = 2.3) => Array.from({ length: n }, (_, i) => cyl(r, r + .3, h, CREAM, (i / (n - 1) - .5) * w, y + h / 2, z, 10))
+const ridgeGable = (len, d, h, roof, wall, y) => turn(gable(len, d, h, roof, wall, y), Math.PI / 2) // ridge running front to back
+const cross = (x, y, z, m = GOLD, s = 1) => grp(box(1.4 * s, 12 * s, 1.4 * s, m, x, y + 6 * s, z), box(7 * s, 1.4 * s, 1.4 * s, m, x, y + 8 * s, z))
+const sideWindows = (d, w, y, n, h = 10) => grp(Array.from({ length: n }, (_, i) => { const z = (i + .5) / n * d - d / 2; return [-1, 1].map(s => box(1, h, 5, DARK, s * (w / 2 + .3), y, z)) }))
+
+function cathedral() { // Vilnius Cathedral and its bell tower
+  const belfry = grp(tbox(24, 36, 24, CREAM, 0, 18, 0), tbox(19, 22, 19, CREAM, 0, 47, 0), cyl(8.5, 9.5, 16, CREAM, 0, 66, 0, 8), [0, 1].map(i => box(i ? 20 : 4, 10, i ? 4 : 20, DARK, 0, 47, 0)),
+    ball(9, DARKROOF, 0, 74, 0, 1, .9, 1), cyl(2.5, 3, 6, CREAM, 0, 84, 0, 8), cross(0, 86, 0))
+  return turn(grp(tbox(66, 34, 104, CREAM, 0, 17, 0), ridgeGable(104, 66, 15, DARKROOF, CREAM, 34), sideWindows(80, 66, 18, 5, 12),
+    columns(6, 54, 31, 58, 2), tbox(64, 5, 14, CREAM, 0, 35.5, 58), at(ridgeGable(14, 64, 12, DARKROOF, CREAM, 38), 0, 0, 58), box(10, 17, 1, DARK, 0, 9, 52.6), tbox(70, 2, 12, STONE, 0, 1, 70),
+    statue(0, 50, 64, 1.1), statue(-29, 40, 64), statue(29, 40, 64), at(belfry, 64, 0, 52)), -.55)
+}
+function gate() { // Gate of Dawn: a city gate with a chapel above
+  const wall = s => at(grp(tbox(48, 26, 12, BRICK, 0, 13, 0), battlements(48, 12, 26, BRICK)), s * 47, 0, -4)
+  return turn(grp(wall(-1), wall(1), tbox(46, 44, 16, CREAM, 0, 22, 0), box(15, 22, 2, DARK, 0, 11, 8.2), cyl(7.5, 7.5, 2, DARK, 0, 22, 8.2, 16).rotateX(Math.PI / 2),
+    [-13, 0, 13].map(x => box(6, 9, 1, LIT, x, 33, 8.3)), tbox(48, 3, 17, CREAM, 0, 45.5, 0),
+    Array.from({ length: 7 }, (_, i) => box(5.2, 6 + (i % 2) * 5, 3, CREAM, (i - 3) * 6.6, 50 + (i % 2) * 2.5, 6.5)), box(9, 9, 1, GOLD, 0, 54, 8.2),
+    at(gable(30, 26, 11, REDROOF, CREAM, 44), 0, 0, -11)), -.25)
+}
+function anne() { // St Anne's Church, red brick gothic, and the Bernardine bell tower
+  const spire = (x, z, h, r) => grp(cyl(r, r * 1.1, h * .62, BRICK, x, h * .31, z, 8), pyr(r * 2.3, h * .42, BRICK, h * .6, 8).translateX(x).translateZ(z), ball(r * .45, BRICK, x, h * 1.03, z))
+  return turn(grp(tbox(30, 34, 46, BRICK, 0, 17, -8), ridgeGable(46, 30, 26, DARKROOF, BRICK, 34), sideWindows(36, 30, 18, 3, 16),
+    tbox(40, 46, 8, BRICK, 0, 23, 19), tbox(16, 14, 8, BRICK, 0, 53, 19), [-11, 0, 11].map(x => box(x ? 4 : 6, x ? 20 : 26, 1, DARK, x, x ? 26 : 22, 23.3)),
+    spire(0, 19, 88, 4.2), [-1, 1].map(s => [spire(s * 18, 19, 74, 3.6), spire(s * 8, 22, 60, 2.6)]), at(tower(16, 52, BRICK, DARKROOF, 28), -40, 0, -14)), -.35)
+}
+const townhall = () => turn(grp(tbox(66, 24, 34, CREAM, 0, 12, 0), gable(66, 34, 14, REDROOF, CREAM, 24), windows(58, 34, 17, 7), windows(58, 34, 7, 7),
+  tbox(16, 52, 16, CREAM, 0, 26, 11), tbox(13, 18, 13, CREAM, 0, 61, 11), box(14, 6, 1, DARK, 0, 61, 17.6), tbox(11, 10, 11, CREAM, 0, 75, 11), pyr(10, 26, DARKROOF, 80, 8).translateZ(11), ball(1.8, GOLD, 0, 107, 11)), -.5)
+function meridianas() { // the three-masted training ship moored in Klaipėda
+  const yards = (x, top) => [top - 12, top - 26, top - 40].map((y, i) => grp(bar([x, y, -15 + i * 2], [x, y, 15 - i * 2], .8, DWOOD), rot(cyl(1.6, 1.6, 26 - i * 4, M(0xece4cc), x, y - 1.6, 0, 8), Math.PI / 2, 0, 0)))
+  const masts = [[-34, 66], [2, 76], [36, 62]]
+  return turn(grp(hull(126, curve(13), sheer(11, 7, 5), M(0x202428)), box(100, 2.2, .6, WHITE, 0, 8, 12.6), box(100, 2.2, .6, WHITE, 0, 8, -12.6),
+    masts.map(([x, h]) => [mast(x, 6, h), yards(x, h)]), bar([60, 12, 0], [88, 24, 0], 1, DWOOD),
+    masts.flatMap(([x, h]) => [-1, 1].map(s => bar([x, h, 0], [x - 14, 11, s * 11], .25, DARK))), bar([-34, 66, 0], [2, 76, 0], .25, DARK), bar([2, 76, 0], [36, 62, 0], .25, DARK), bar([36, 62, 0], [86, 24, 0], .25, DARK),
+    box(18, 7, 14, PLANK, -42, 14, 0), flag(18, 0xf0cf1c, -60, 12, 0)), .35)
+}
+function birzai() { // Biržai castle: a white palace inside earthen bastions with a moat
+  const bastion = (x, z) => rot(box(46, 12, 46, TURF, x, 6, z), 0, Q, 0)
+  return turn(grp(cyl(138, 140, 1, WATER, 0, .3, 0, 48), tbox(150, 12, 150, TURF, 0, 6, 0), [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => bastion(x * 76, z * 76)),
+    at(grp(tbox(84, 24, 26, CREAM, 0, 12, 0), gable(84, 26, 15, REDROOF, CREAM, 24), windows(74, 26, 15, 8), [-1, 1].map(s => at(grp(tbox(24, 24, 40, CREAM, 0, 12, 0), ridgeGable(40, 24, 13, REDROOF, CREAM, 24)), s * 48, 0, 8)), box(10, 14, 1, DARK, 0, 7, 13.3)), 0, 12, -14),
+    bar([0, 12, 75], [0, 2, 132], 4, PLANK)), Q * .9)
+}
+const raudone = () => turn(grp(house(80, 36, 32, 22, REDROOF, BRICK, 5), at(tower(24, 92, BRICK, DARKROOF, 30, 8), 34, 0, 8), [-24, 0, 24].map(x => box(6, 10, 1, WHITE, x, 21, 18.4))), -.6)
+function kernave() { // Kernavė hillforts: steep grassy mounds above the Neris
+  const mound = (x, z, r, h, wood) => { const p = []; for (let i = 0; i < 160; i++) { const a = R(0, 6.28), k = Math.sqrt(rnd()) * r * .5; p.push([V(Math.cos(a) * k + x, h + 1, Math.sin(a) * k + z), V(0, 1, 0)]) }
+    return grp(cyl(r * .55, r, h, dim(0x6f8a3a, R(.85, 1.05)), x, h / 2, z, 28), leaves(p, 4, OAK, .1), wood && Array.from({ length: 22 }, (_, i) => { const a = i / 22 * 6.28; return cyl(1.4, 1.6, 9, WOOD, x + Math.cos(a) * r * .5, h + 4.5, z + Math.sin(a) * r * .5, 6) })) }
+  return grp(mound(-104, 8, 36, 28), mound(-50, -18, 34, 32), mound(6, 12, 44, 40, 1), mound(64, -12, 34, 28), mound(112, 14, 28, 22), at(house(22, 18, 12, 10, THATCH, LOGS, 1), 6, 40, 12))
+}
+function pazaislis() { // Pažaislis monastery: a baroque domed church inside its cloister
+  const wing = (w, x, z, a) => at(turn(grp(tbox(w, 18, 20, CREAM, 0, 9, 0), gable(w, 20, 10, REDROOF, CREAM, 18), windows(w - 10, 20, 11, Math.round(w / 12))), a), x, 0, z)
+  return turn(grp(wing(140, 0, -56, 0), wing(96, -60, -4, Math.PI / 2), wing(96, 60, -4, -Math.PI / 2), tbox(110, 8, 3, CREAM, 0, 4, 46),
+    tbox(46, 34, 52, CREAM, 0, 17, -6), ridgeGable(52, 46, 12, REDROOF, CREAM, 34), cyl(17, 18, 14, CREAM, 0, 42, -8, 16), ball(18, BROWNROOF, 0, 49, -8, 1, .85, 1), cyl(4, 4.5, 10, CREAM, 0, 69, -8, 8), cross(0, 74, -8),
+    [-1, 1].map(s => grp(tbox(12, 52, 12, CREAM, s * 19, 26, 20), cyl(5, 6, 10, CREAM, s * 19, 57, 20, 8), ball(5.5, BROWNROOF, s * 19, 64, 20, 1, 1.2, 1), cross(s * 19, 69, 20, GOLD, .7))), box(10, 16, 1, DARK, 0, 8, 20.3)), -.3)
+}
+
+// Regional village buildings
+function fishHut() { // reed-roofed fisherman's cottage with crossed horse-head boards on the gables
+  const w = 50, d = 30, h = 20, rh = 22
+  return turn(grp(tbox(w, h, d, DARKPLANK, 0, h / 2, 0), gable(w, d, rh, REED, DARKPLANK, h, 6), [-12, 12].map(x => [box(8, 9, 1, WHITE, x, 12, d / 2 + .5), box(5, 6, 1.2, DARK, x, 12, d / 2 + .7)]), box(7, 12, 1, M(0x2f62b8), 0, 6, d / 2 + .8),
+    [-1, 1].map(s => [bar([s * (w / 2 + 6), h + rh - 6, -6], [s * (w / 2 + 6), h + rh + 9, 7], 1.1, WOOD), bar([s * (w / 2 + 6), h + rh - 6, 6], [s * (w / 2 + 6), h + rh + 9, -7], 1.1, WOOD)])), Q)
+}
+const nets = () => grp([-24, -8, 8, 24].map(x => cyl(1, 1.2, 22, WOOD, x, 11, -8, 6)), bar([-26, 20, -8], [26, 20, -8], .8, DWOOD), box(46, 15, .4, M(0x3c4a52, null, { transparent: true, opacity: .75 }), 0, 12, -8),
+  at(turn(hull(36, curve(6), sheer(5, 3, 2), DARKPLANK, 1.5), .3), 4, 0, 16))
+function woodChurch() { // Samogitian wooden church with a shingled tower
+  return turn(grp(tbox(32, 24, 58, GREYLOGS, 0, 12, -6), ridgeGable(58, 32, 24, SHINGLE, GREYLOGS, 24), sideWindows(40, 32, 14, 3, 9),
+    tbox(18, 40, 18, GREYLOGS, 0, 20, 26), tbox(14, 12, 14, GREYLOGS, 0, 46, 26), pyr(14, 26, SHINGLE, 52, 8).translateZ(26), cross(0, 77, 26, DWOOD, .9), box(8, 13, 1, DARK, 0, 6.5, 35.2)), -.5)
+}
+const shrine = () => grp(box(3, 34, 3, WOOD, -8, 17, 0), box(9, 9, 9, WOOD, -8, 38, 0), box(5, 6, 1, DARK, -8, 38, 4.6), pyr(13, 7, SHINGLE, 42.5), cross(-8, 49, 0, DWOOD, .55),
+  box(2.4, 40, 2.4, DWOOD, 10, 20, -3), box(16, 2.2, 2.2, DWOOD, 10, 30, -3), cyl(4.5, 4.5, .6, STEEL, 10, 42, -3, 16).rotateX(Math.PI / 2))
+const barn = () => turn(grp(tbox(64, 20, 36, FIELDSTONE, 0, 10, 0), gable(64, 36, 22, THATCH, PLANK, 20, 5), box(18, 16, 1, DWOOD, 6, 8, 18.4), bar([-3, 2, 19], [15, 14, 19], .8, WOOD), bar([-3, 14, 19], [15, 2, 19], .8, WOOD)), -Q)
+const hay = () => grp([[-14, 0, 1], [10, -8, .85], [6, 12, .75]].map(([x, z, s]) => grp(cyl(9 * s, 11 * s, 9 * s, HAY, x, 4.5 * s, z, 12), mesh(new T.ConeGeometry(9.2 * s, 16 * s, 12), HAY, x, 17 * s, z), cyl(.6, .6, 32 * s, DWOOD, x, 16 * s, z, 6))))
+const granary = () => turn(grp([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => box(3, 4, 3, STONE, x * 18, 2, z * 11)), tbox(40, 15, 24, LOGS, 0, 11.5, -2), gable(40, 34, 16, THATCH, LOGS, 19, 4),
+  columns(4, 34, 15, 13, 4, 1.4), box(7, 11, 1, DWOOD, 0, 9.5, 10.3), tbox(40, 2, 8, PLANK, 0, 4, 14)), Q)
+const logHouse = () => turn(grp(tbox(48, 22, 32, LOGS, 0, 11, 0), tbox(50, 4, 34, STONE, 0, 2, 0), gable(48, 32, 19, SHINGLE, LOGS, 22, 5),
+  [-14, 10].map(x => [box(6, 8, 1, DARK, x, 13, 16.4), box(3, 9, 1.2, M(0x3f72b8), x - 4.6, 13, 16.6), box(3, 9, 1.2, M(0x3f72b8), x + 4.6, 13, 16.6)]), box(7, 14, 1, DWOOD, -2, 7, 16.4), box(5, 12, 5, STONE, 14, 40, -4)), -Q)
+const fence = () => turn(grp(Array.from({ length: 9 }, (_, i) => cyl(.9, 1, 13, WOOD, i * 7 - 28, 6.5, 0, 6)), [4, 7.5, 11].map(y => bar([-30, y, 0], [30, y + .4, 0], .9, M(0x9b7448)))), Q)
+const well = () => grp(cyl(6, 6.5, 7, STONE, -10, 3.5, 0, 14), cyl(4.5, 4.5, 1, DARK, -10, 7.2, 0, 14), box(3, 28, 3, WOOD, 6, 14, 0), bar([-16, 38, 0], [26, 18, 0], 1, WOOD), bar([-14, 37, 0], [-12, 12, 0], .4, DARK), box(3, 3, 3, DWOOD, -12, 11, 0),
+  Array.from({ length: 9 }, (_, i) => rot(cyl(2, 2, 22, M(shade('#8a6a45', R(.8, 1.2))), 14 + (i % 3) * 4.2 - 4, 2 + Math.floor(i / 3) * 3.6, 18, 8), 0, 0, Math.PI / 2)))
+
 const STATICS = { // name: [width, height, anchor above the bottom edge, model]
   pine0: [96, 128, 22, () => pine(82, 23, PINE)], pine1: [96, 128, 22, () => pine(70, 20, PINE)], pine2: [96, 128, 22, () => pine(90, 24, PINE2)], pine3: [96, 128, 22, () => pine(58, 19, PINE)],
   oak0: [96, 128, 24, () => oak(60, 25, OAK)], oak1: [96, 128, 24, () => oak(52, 22, OAK)], oak2: [96, 128, 24, () => oak(58, 23, AUT)], birch: [96, 128, 24, () => oak(66, 17, BIRCH, M(0xe6e2d8))],
@@ -316,6 +404,10 @@ const STATICS = { // name: [width, height, anchor above the bottom edge, model]
   tower: [128, 176, 40, () => turn(tower(26, 70, STONE, REDROOF, 34), Q)], mill: [176, 176, 50, () => turn(mill(), Q)],
   market: [208, 176, 60, () => turn(grp(house(70, 40, 26, 28, REDROOF, BRICK, 4), stall(-26, 0xd8182a), stall(2, 0xf0cf1c), stall(30, 0x1f58e8)), -Q)],
   castle: [288, 272, 84, () => turn(castle(), Q)], gediminas: [320, 288, 96, gediminas], trakai: [320, 272, 96, trakai], crosses: [224, 176, 66, crosses], lighthouse: [128, 208, 36, lighthouse],
+  cathedral: [256, 256, 74, cathedral], gate: [176, 144, 44, gate], anne: [176, 224, 52, anne], townhall: [176, 192, 52, townhall],
+  meridianas: [224, 192, 60, meridianas], birzai: [320, 224, 110, birzai], raudone: [208, 208, 56, raudone], kernave: [320, 160, 70, kernave], pazaislis: [256, 208, 78, pazaislis],
+  fishhut: [144, 144, 46, fishHut], nets: [112, 96, 32, nets], woodchurch: [160, 176, 52, woodChurch], shrine: [64, 96, 18, shrine], barn: [160, 144, 48, barn], hay: [80, 80, 26, hay],
+  granary: [128, 128, 42, granary], loghouse: [144, 144, 46, logHouse], well: [96, 96, 28, well], fence: [96, 64, 22, fence],
 }
 
 // --- ships -----------------------------------------------------------------
@@ -428,12 +520,19 @@ const only = new URLSearchParams(location.search).get('only')
 
 if (!only || only === 'static') {
   const meta = { factions: FACTIONS.map(f => f.name), cities: CITIES.map(c => c[0]), statics: {} }
-  const [c, g] = sheet(2048, 512); let x = 0, y = 0, rowH = 0
-  for (const [k, [w, h, ay, make]] of Object.entries(STATICS).sort((a, b) => b[1][1] - a[1][1])) {
-    if (x + w > c.width) { x = 0; y += rowH + 2; rowH = 0 }
-    if (y + h > c.height) throw new Error('static sheet is full at ' + k)
-    shoot(make(), w, h, ay, g, x, y); meta.statics[k] = [x, y, w, h, ay]; x += w + 2; rowH = Math.max(rowH, h)
+  const pack = (c, g, kinds, into, k = 1) => { // rows of sprites, tallest first
+    let x = 0, y = 0, rowH = 0
+    for (const [kind, [sw, sh, ay, make]] of kinds.sort((a, b) => b[1][1] - a[1][1])) {
+      const w = sw * k, h = sh * k
+      if (x + w > c.width) { x = 0; y += rowH + 2; rowH = 0 }
+      if (y + h > c.height) throw new Error('sheet is full at ' + kind)
+      shoot(make(), sw, sh, ay, g, x, y, k); into[kind] = [x, y, w, h, ay * k]; x += w + 2; rowH = Math.max(rowH, h)
+    }
   }
+  const [c, g] = sheet(2048, 1024), [c3, g3] = sheet(2788, 2790), all = Object.entries(STATICS); meta.big = {}
+  pack(c, g, all, meta.statics)
+  pack(c3, g3, all.filter(([k]) => LANDMARKS.some(m => m.kind === k)).map(([k, [w, ...rest]]) => [k, [k === 'lighthouse' ? 172 : w, ...rest]]), meta.big, 3) // landmarks at three times the size, for the close-up map; the lighthouse is wider here to fit its whole shadow
+  await save(c3, 'big.webp', .9)
   await save(c, 'static.webp', .93); await post('/sprites.json', JSON.stringify(meta))
 }
 if (!only || only === 'scout') { // 8 factions x 16 directions x 8 frames

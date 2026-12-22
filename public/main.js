@@ -1,8 +1,10 @@
 import { SHIPS_URL, parseShips } from './ships.js'
 import { SKY, WEATHER_URL, CALM, parseWeather } from './weather.js'
-import { toLKS, sixteenth, hash, darkness } from './geo.js'
+import { toLKS, fromLKS, styleAt, sixteenth, hash, darkness } from './geo.js'
 import * as S from './shaders.js'
 import { set, onSetting } from './settings.js'
+import { createBuildings, NEAR_Z, FULL_Z } from './buildings.js'
+import { LANDMARKS } from './landmarks.js'
 import { ridersInView } from './sound.js'
 
 const $ = id => document.getElementById(id)
@@ -17,18 +19,18 @@ const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
 if (!gl) { fail('This map needs WebGL 2. Please use a current browser.'); throw new Error('no webgl2') }
 
 // --- load --------------------------------------------------------------------
-const [map, sprites, staticImg, scoutImg, ramImg, shipImg, workImg, hillImg] = await Promise.all([getJSON('data/map.json'), getJSON('img/sprites.json'), image('img/static.webp'), image('img/scouts.webp'), image('img/rams.webp'), image('img/ships.webp'), image('img/works.webp'), image('data/hills.webp')])
+const [map, sprites, staticImg, scoutImg, ramImg, shipImg, workImg, hillImg, bigImg] = await Promise.all([getJSON('data/map.json'), getJSON('img/sprites.json'), image('img/static.webp'), image('img/scouts.webp'), image('img/rams.webp'), image('img/ships.webp'), image('img/works.webp'), image('data/hills.webp'), image('img/big.webp')])
   .catch(e => { fail('The map files could not be loaded.'); throw e })
 const [W, SOUTH, E, N] = map.box
 
 // Land cover: grey panels stacked in one image -> RGBA = forest, crops, water, built-up; a fifth panel is the country mask.
-async function loadLand(name, box, [w, h]) {
-  const img = await image(`data/${name}.webp`), c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d')
-  g.drawImage(img, 0, 0)
-  const src = g.getImageData(0, 0, img.width, img.height).data, n = w * h, rgba = new Uint8Array(n * 4)
+async function loadLand(name, box, [w, h], img) {
+  img ??= await image(`data/${name}.webp`); const c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d')
+  g.drawImage(img, 0, 0); img.close()
+  const src = g.getImageData(0, 0, c.width, c.height).data, n = w * h, rgba = new Uint8Array(n * 4)
   for (let p = 0; p < 4; p++) for (let i = 0; i < n; i++) rgba[i * 4 + p] = src[(p * n + i) * 4]
   let mask = null
-  if (img.height > h * 4) { mask = new Uint8Array(n); for (let i = 0; i < n; i++) mask[i] = src[(4 * n + i) * 4] }
+  if (c.height > h * 4) { mask = new Uint8Array(n); for (let i = 0; i < n; i++) mask[i] = src[(4 * n + i) * 4] }
   return { box, w, h, rgba, mask }
 }
 const country = await loadLand('land', map.box, map.size)
@@ -40,7 +42,37 @@ function sample(l, x, y, out) { // bilinear; false when outside
   for (let c = 0; c < 4; c++) out[c] = ((d[k + c] * (1 - a) + d[k + 4 + c] * a) * (1 - b) + (d[k + r + c] * (1 - a) + d[k + r + 4 + c] * a) * b) / 255
   return true
 }
-const landAt = (x, y, out) => map.cities.some(c => c.land && sample(c.land, x, y, out)) || sample(country, x, y, out)
+
+// Close up, the four 10 km squares nearest to the camera form one detailed ground picture.
+const SQUARE = 10000, squares = new Map(); let ground = null, groundAt = '', wish = '', wishSince = 0, centre = null
+const square = async (i, j) => { // null where there is no picture: outside the visible country. Other failures are asked for again.
+  try { const img = await image(`data/ground/${i}_${j}.webp`); return await loadLand(`ground/${i}_${j}`, null, [img.width, img.height / 4], img) }
+  catch (e) { if (!e.message.endsWith(': 404')) { squares.delete(`${i}_${j}`); setTimeout(() => { groundAt = '' }, 5000) } return null }
+}
+async function closeGround(now) {
+  if (!centre || Math.abs(cam.x / SQUARE - centre[0]) > .6 || Math.abs(cam.y / SQUARE - centre[1]) > .6) centre = [Math.round(cam.x / SQUARE), Math.round(cam.y / SQUARE)] // a margin, so going back and forth over a border changes nothing
+  const i = centre[0] - 1, j = centre[1] - 1, at = `${i}_${j}`; if (at !== wish) { wish = at; wishSince = now }
+  if (at === groundAt || now - wishSince < 200) return // wait until a fast move has settled
+  groundAt = at; const spots = [[i, j + 1], [i + 1, j + 1], [i, j], [i + 1, j]]
+  const four = await Promise.all(spots.map(([a, b]) => { const k = `${a}_${b}`; if (!squares.has(k)) squares.set(k, square(a, b)); return squares.get(k) }))
+  for (const k of squares.keys()) if (squares.size > 9 && !spots.some(s => s.join('_') === k)) squares.delete(k)
+  const n = four.find(Boolean)?.w; if (groundAt !== at || !n) return
+  const rgba = new Uint8Array(n * n * 16), out = [0, 0, 0, 0]
+  four.forEach((s, q) => {
+    const ox = q % 2 * n, oy = (q >> 1) * n, m = SQUARE / n
+    for (let y = 0; y < n; y++) {
+      if (s) rgba.set(s.rgba.subarray(y * n * 4, (y + 1) * n * 4), ((oy + y) * 2 * n + ox) * 4)
+      else if (y % 10) rgba.copyWithin(((oy + y) * 2 * n + ox) * 4, ((oy + y - 1) * 2 * n + ox) * 4, ((oy + y - 1) * 2 * n + ox + n) * 4)
+      else for (let x = 0; x < n; x++) { // the coarse picture, looked up every 10 pixels
+        if (x % 10 === 0) sample(country, i * SQUARE + (ox + x + 5) * m, (j + 2) * SQUARE - (oy + y + 5) * m, out)
+        for (let c = 0; c < 4; c++) rgba[((oy + y) * 2 * n + ox + x) * 4 + c] = out[c] * 255
+      }
+    }
+  })
+  if (ground) gl.deleteTexture(ground.tex)
+  ground = { box: [i * SQUARE, j * SQUARE, (i + 2) * SQUARE, (j + 2) * SQUARE], w: 2 * n, h: 2 * n, rgba, tex: texture(rgba, { w: 2 * n, h: 2 * n }) }; chunks.clear()
+}
+const landAt = (x, y, out) => ground && sample(ground, x, y, out) || map.cities.some(c => c.land && sample(c.land, x, y, out)) || sample(country, x, y, out)
 const explored = (x, y) => { const i = Math.floor((x - W) / 200), j = Math.floor((N - y) / 200); return i >= 0 && j >= 0 && i < country.w && j < country.h && country.mask[j * country.w + i] > 225 } // Lithuania and the sea off its coast
 
 // --- roads -------------------------------------------------------------------
@@ -62,7 +94,7 @@ function addLine([ref, cls, oneway, d], city) {
     for (let i = a; i <= b; i++) { q[2] = Math.min(q[2], pts[i * 2]); q[3] = Math.min(q[3], pts[i * 2 + 1]); q[4] = Math.max(q[4], pts[i * 2]); q[5] = Math.max(q[5], pts[i * 2 + 1]) }
     blocks.push(q)
   }
-  lines.push({ id: lines.length, ref, cls, oneway, city, pts, s, n, len: s[n - 1], blocks, flow: [null, null], shift: [0, 0] })
+  lines.push({ id: lines.length, ref, cls, oneway, city, pts, s, n, len: s[n - 1], blocks, box: [2, 3, 4, 5].map(k => Math[k < 4 ? 'min' : 'max'](...blocks.map(b => b[k]))), flow: [null, null], shift: [0, 0] })
 }
 map.roads.forEach(r => addLine(r, null))
 for (const c of map.cities) c.streets.forEach(r => addLine(r, c))
@@ -130,7 +162,7 @@ const landTex = texture(country.rgba, { w: country.w, h: country.h }), maskTex =
 let sky = CALM, report = null, skyTex = null
 const applySky = () => { sky = set.weather && report || CALM; gl.deleteTexture(skyTex); skyTex = texture(sky.pixels, { w: SKY.w, h: SKY.h, mip: false }) }
 onSetting(applySky)
-const atlases = [staticImg, scoutImg, ramImg, shipImg, workImg].map(i => ({ t: texture(i), w: i.width, h: i.height }))
+const atlases = [staticImg, scoutImg, ramImg, shipImg, workImg, bigImg].map(i => ({ t: texture(i), w: i.width, h: i.height }))
 
 function roadMesh(list) { // one ribbon per line, widened in the shader
   let nv = 0, ni = 0; for (const l of list) { nv += l.n * 2; ni += (l.n - 1) * 6 }
@@ -149,16 +181,17 @@ function roadMesh(list) { // one ribbon per line, widened in the shader
     base += l.n * 2
   }
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao)
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW)
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW)
+  const bufs = [gl.createBuffer(), gl.createBuffer()]
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs[0]); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bufs[1]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW)
   for (const [name, size, off] of [['aPos', 2, 0], ['aNorm', 2, 8], ['aSide', 1, 16]]) { const a = roadP.a(name); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, size, gl.FLOAT, false, 20, off) }
-  return { vao, count: ni }
+  return { vao, bufs, count: ni }
 }
 const meshes = [6, 5, 4, 3, 2, 1, 0].map(cls => ({ cls, ...roadMesh(lines.filter(l => l.cls === cls)) }))
 
-const MAXS = 24000, inst = new Float32Array(MAXS * 10), instBuf = gl.createBuffer(), instVao = gl.createVertexArray()
+const MAXS = 24000, inst = new Float32Array(MAXS * 11), instBuf = gl.createBuffer(), instVao = gl.createVertexArray()
 gl.bindVertexArray(instVao); gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW)
-for (const [name, size, off] of [['aRect', 4, 0], ['aUV', 4, 16], ['aMeta', 2, 32]]) { const a = spriteP.a(name); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, size, gl.FLOAT, false, 40, off); gl.vertexAttribDivisor(a, 1) }
+for (const [name, size, off] of [['aRect', 4, 0], ['aUV', 4, 16], ['aMeta', 3, 32]]) { const a = spriteP.a(name); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, size, gl.FLOAT, false, 44, off); gl.vertexAttribDivisor(a, 1) }
 
 // --- camera ------------------------------------------------------------------
 // North is up and the ground is squashed by half: the 30 degree AoE2 camera.
@@ -166,7 +199,11 @@ const HOME = [469000, 6118000], cam = { x: HOME[0], y: 6118000, z: .004 }
 let vw = 1, vh = 1, dpr = 1, minZ = .002, flight = null
 const toScreen = (x, y) => [(x - cam.x) * cam.z + vw / 2, (cam.y - y) * cam.z * .5 + vh / 2]
 const toWorld = (sx, sy) => [cam.x + (sx - vw / 2) / cam.z, cam.y - (sy - vh / 2) * 2 / cam.z]
-const MAXZ = 1.3
+const MAXZ = 5
+const town = createBuildings(gl, program, 'data/detail', t => { // the small paths of a fresh tile
+  const made = [0, 1, 2].map(cls => { const l = t.paths.filter(p => p.cls === cls); return l.length && { cls, ...roadMesh(l) } }).filter(Boolean)
+  t.lanes = made; t.paths = null; t.drop = () => made.forEach(m => { gl.deleteVertexArray(m.vao); m.bufs.forEach(b => gl.deleteBuffer(b)) })
+})
 function resize() {
   const fresh = vw === 1
   vw = innerWidth; vh = innerHeight; dpr = Math.min(2, devicePixelRatio || 1)
@@ -205,6 +242,15 @@ const TOP = 2, spriteScale = z => clamp(.27 + .068 * Math.log2(z / .0035), .27, 
 const levelOf = z => Math.log2(z * .62 / spriteScale(z))
 const CELL = { tree: 20, house: 37 }, CHUNK = 12, chunks = new Map()
 const PINES = ['pine0', 'pine1', 'pine2', 'pine3'], LEAFY = ['oak0', 'oak1', 'birch', 'oak2'], HOUSES = ['house0', 'house1', 'house2', 'house3', 'house0', 'house1', 'house4']
+// Regional village styles. Cities keep their brick towns. shortcut: hand-drawn borders by latitude and longitude, fine for a game map.
+const STYLES = {
+  coast: { houses: ['fishhut', 'fishhut', 'fishhut', 'house4'], props: ['nets', 'fence', 'shrine'], chapel: 'chapel', icon: ['fishhut', 'nets'] },
+  samogitia: { houses: ['loghouse', 'house4', 'loghouse', 'house2'], props: ['shrine', 'fence', 'hay'], chapel: 'woodchurch', icon: ['woodchurch', 'loghouse'] },
+  north: { houses: ['house2', 'barn', 'house4', 'granary', 'house0'], props: ['hay', 'fence', 'mill'], chapel: 'chapel', icon: ['mill', 'barn'] },
+  dzukija: { houses: ['loghouse', 'loghouse', 'loghouse', 'granary'], props: ['well', 'fence', 'shrine'], chapel: 'woodchurch', icon: ['loghouse', 'granary'] },
+}
+const inCity = (x, y) => map.cities.some(c => x > c.box[0] && x < c.box[2] && y > c.box[1] && y < c.box[3])
+const styleOf = (x, y) => inCity(x, y) ? null : STYLES[styleAt(...fromLKS(x, y))]
 const child = (i, j, l, t) => hash(i, j, l * 7 + t + 900) * 4 | 0
 function chunk(type, L, ci, cj) {
   const key = `${type}${L},${ci},${cj}`; let out = chunks.get(key); if (out) return out
@@ -220,20 +266,21 @@ function chunk(type, L, ci, cj) {
       if (land[3] > .3) kind = h < .1 ? LEAFY[h2 * 3 | 0] : null
       else if (land[0] > .34 + .22 * h) kind = h2 < .32 + .55 * Math.sin(x / 31000 + 1) * Math.sin(y / 27000) + .25 ? PINES[h * 4 | 0] : LEAFY[h * 4 | 0]
       else if (h < .045) kind = h2 < .45 ? 'bush' : h2 < .9 ? LEAFY[h2 * 40 % 4 | 0] : 'rocks'
-    } else if (land[3] > .24 + .2 * h) kind = h2 < .025 ? 'church' : h2 < .04 ? 'chapel' : h2 < .055 ? 'tower' : h2 < .07 ? 'market' : HOUSES[h2 * 70 % 7 | 0]
-    else if (land[0] < .3 && land[1] > .3 && h < .05) kind = h2 < .3 ? 'mill' : 'house4'
+    } else {
+      const st = (land[3] > .2 || h < .05) && styleOf(x, y), pick = a => a[h2 * 997 % a.length | 0]
+      if (land[3] > .24 + .2 * h) kind = h2 < .025 ? 'church' : h2 < .04 ? st?.chapel || 'chapel' : h2 < .055 && !st ? 'tower' : h2 < .07 && !st ? 'market' : st ? pick(h2 < .2 ? st.props : st.houses) : HOUSES[h2 * 70 % 7 | 0]
+      else if (land[0] < .3 && land[1] > .3 && h < .05) kind = st ? pick(h2 < .35 ? st.props : st.houses) : h2 < .3 ? 'mill' : 'house4'
+    }
     if (!kind) continue
     // Sprites stand up from their foot, so also keep the ground just behind them clear of roads.
     const r = (t ? 17 : 9) / z, up = (t ? 34 : 24) / z
     if (nearRoad(x, y, r, z * 1.5) || nearRoad(x, y + up, r * .8, z * 1.5)) continue
     const fresh = child(i0 >> 1, j0 >> 1, L - 1, t) !== (i0 & 1) + (j0 & 1) * 2
-    out.push({ x, y, kind, from: fresh ? hash(i, j, 23 + t) * .9 : -1 }) // how far into this zoom level it appears
+    out.push({ x, y, kind, thin: !t && land[0] < .75 && hash(i, j, 29) > .3, /* outside mapped woods most make room for real houses */ from: fresh ? hash(i, j, 23 + t) * .9 : -1 }) // how far into this zoom level it appears
   }
   chunks.set(key, out); return out
 }
 
-const LANDMARKS = [['gediminas', 54.6868, 25.2908, 'Gediminas Tower'], ['castle', 54.8989, 23.8853, 'Kaunas Castle'], ['trakai', 54.6525, 24.9334, 'Trakai Castle'], ['crosses', 56.0153, 23.4167, 'Hill of Crosses'], ['lighthouse', 55.7286, 21.0870, 'Klaipėda Lighthouse']]
-  .map(([kind, lat, lon, name]) => { const [x, y] = toLKS(lat, lon); return { kind, name, x, y } })
 const TOWN_Z = .03 // below this, towns are drawn as a single building
 
 // --- live traffic ------------------------------------------------------------
@@ -315,20 +362,33 @@ const unitScale = z => clamp(.40 + .088 * Math.log2(z / .004), .40, 1)
 
 function scenery() {
   const L0 = levelOf(cam.z), L = Math.floor(L0), f = L0 - L, k = spriteScale(cam.z), [x0, y1] = toWorld(-60, -40), [x1, y0] = toWorld(vw + 60, vh + 130)
+  const base = cam.z < TOWN_Z ? .30 : clamp(.42 + .12 * Math.log2(cam.z / TOWN_Z), .42, 1), shown = [], close = clamp((cam.z - .6) / .5, 0, 1)
+  for (const m of LANDMARKS) if (cam.z > .009) {
+    const [sx, sy] = toScreen(lerp(m.x, m.tx, close), lerp(m.y, m.ty, close)), [, , w, , ay] = sprites.statics[m.kind], big = Math.max(base, (m.size || 0) * cam.z) // up close at true place and size
+    if (sx > -200 && sx < vw + 200 && sy > -50 && sy < vh + 250) { shown.push([m.kind, sx, sy, big]); cleared.push([sx, sy, w * .42 * big, ay * big * .9, ay * big * .7]) }
+  }
+  const onCleared = (sx, sy) => cleared.some(c => Math.abs(sx - c[0]) < c[2] && sy > c[1] - c[3] && sy < c[1] + c[4])
+  const real = clamp((cam.z - NEAR_Z) / (FULL_Z - NEAR_Z) * 4, 0, 1) // the old houses are gone before the real ones are fully up
   for (const type of ['tree', 'house']) {
     if (type === 'house' && cam.z < TOWN_Z * .75) continue
     const size = CELL[type] / 2 ** L * CHUNK
     for (let i = Math.floor(x0 / size); i <= Math.floor(x1 / size); i++) for (let j = Math.floor(y0 / size); j <= Math.floor(y1 / size); j++) for (const o of chunk(type, L, i, j)) {
       const [sx, sy] = toScreen(o.x, o.y); if (sx < -60 || sx > vw + 60 || sy < -10 || sy > vh + 130) continue
-      if (cleared.some(c => Math.abs(sx - c[0]) < 66 * c[2] && sy > c[1] - 34 * c[2] && sy < c[1] + 74 * c[2])) continue // nothing grows in or right in front of a building site
-      putStatic(o.kind, sx, sy, k * (type === 'tree' ? 1 : .92), clamp((f - o.from) * 25, 0, 1))
+      if (onCleared(sx, sy)) continue // nothing grows on or right in front of a building site or landmark
+      const gone = real && town.covers(o.x, o.y) && (type === 'house' || o.thin || town.blocked(o.x, o.y)) ? real : 0; if (gone === 1) continue // real buildings take over
+      putStatic(o.kind, sx, sy, k * (type === 'tree' ? 1 : .92), clamp((f - o.from) * 25, 0, 1) * (1 - gone))
     }
   }
-  const big = cam.z < TOWN_Z ? .30 : clamp(.42 + .12 * Math.log2(cam.z / TOWN_Z), .42, 1)
-  for (const m of LANDMARKS) if (cam.z > .009) { const [sx, sy] = toScreen(m.x, m.y); if (sx > -200 && sx < vw + 200 && sy > -50 && sy < vh + 250) putStatic(m.kind, sx, sy, big) }
+  if (real) for (const t of town.inView) for (let i = 0; i < t.trees.length; i += 2) { // single trees that really stand there, a share of them until close
+    if (i * .309017 % 1 > cam.z / 2.2) continue
+    const [sx, sy] = toScreen(t.trees[i], t.trees[i + 1]); if (sx > -60 && sx < vw + 60 && sy > -10 && sy < vh + 130 && !onCleared(sx, sy)) putStatic(LEAFY[i / 2 % 3], sx, sy, k * .8, real)
+  }
+  for (const [kind, sx, sy, big] of shown) { const b = big > 1 && sprites.big[kind]; b ? put(sx, sy, 5, ...b, big / 3) : putStatic(kind, sx, sy, big) }
 }
 
+let townStyle
 function townsAndLabels() {
+  townStyle ??= map.towns.map(([, x, y]) => styleOf(x, y))
   ink.setTransform(dpr, 0, 0, dpr, 0, 0); ink.clearRect(0, 0, vw, vh); ink.textAlign = 'center'; ink.lineJoin = 'round'
   const taken = [], free = (x, y, w, h) => { if (taken.some(t => Math.abs(t[0] - x) < (t[2] + w) / 2 && Math.abs(t[1] - y) < (t[3] + h) / 2)) return false; taken.push([x, y, w, h]); return true }
   const write = (text, x, y, size, color = '#fff3cf') => { ink.font = `600 ${size}px "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif`; ink.strokeStyle = 'rgba(20,10,4,.85)'; ink.lineWidth = 4; ink.strokeText(text, x, y); ink.fillStyle = color; ink.fillText(text, x, y) }
@@ -339,11 +399,12 @@ function townsAndLabels() {
       if (!free(sx, sy - 8, Math.max(major ? 84 : 58, name.length * size * .56), major ? 62 : 46)) return
       const k = (major ? .34 : .3) * clamp(1 + .16 * Math.log2(cam.z / .004), 1, 1.5), h = hash(i, 3)
       if (major) { putStatic('house0', sx - 34, sy + 4, k * 1.1); putStatic('castle', sx, sy, k); putStatic('house3', sx + 34, sy + 6, k * 1.1); putStatic('house1', sx + 18, sy + 12, k) }
+      else if (townStyle[i]) { const [a, b] = townStyle[i].icon; putStatic(a, sx, sy, k * 1.05); putStatic(b, sx - 19, sy + 6, k); if (pop > 12000) putStatic(townStyle[i].houses[1], sx + 19, sy + 5, k) }
       else { putStatic(h < .5 ? 'church' : 'chapel', sx, sy, k * 1.05); putStatic('house0', sx - 17, sy + 5, k); if (pop > 12000) putStatic('house1', sx + 19, sy + 5, k) }
       write(name, sx, sy + (major ? 33 : 24), size)
     } else if (cam.z < .5 && free(sx, sy, name.length * 13, 30)) write(name, sx, sy, major ? 24 : 18)
   })
-  if (cam.z >= TOWN_Z) for (const m of LANDMARKS) { const [sx, sy] = toScreen(m.x, m.y); if (sx > 0 && sx < vw && sy > 0 && sy < vh && free(sx, sy + 22, m.name.length * 8, 20)) write(m.name, sx, sy + 24, 14, '#ffd97a') }
+  if (cam.z >= TOWN_Z) for (const m of LANDMARKS) { const [sx, sy] = cam.z > 1 ? toScreen(m.tx, m.ty) : toScreen(m.x, m.y); if (sx > 0 && sx < vw && sy > 0 && sy < vh && free(sx, sy + 22, m.name.length * 8, 20)) write(m.name, sx, sy + Math.max(24, sprites.statics[m.kind][4] * .85 * Math.min((m.size || 0) * cam.z, 4)), 14, '#ffd97a') }
 }
 
 function riders(dt, now) {
@@ -354,6 +415,7 @@ function riders(dt, now) {
     for (let dir = 0; dir < 2; dir++) {
       const f = l.flow[dir]; if (!f || f.est && z < SHOW[l.cls] * 2) continue
       l.shift[dir] += f.speed / 3.6 * boost * dt
+      if (l.box[2] < x0 || l.box[0] > x1 || l.box[3] < y0 || l.box[1] > y1) continue
       const gap = 1000 / f.peak, stride = 2 ** Math.max(0, Math.ceil(Math.log2(62 * k / (gap * z)))), step = gap * stride, half = roadHalf(l.cls) * .5
       for (const [a, b, bx0, by0, bx1, by1] of l.blocks) {
         if (bx1 < x0 || bx0 > x1 || by1 < y0 || by0 > y1) continue
@@ -411,12 +473,13 @@ function sites(now) {
     if (w.work) { // beside the road, on the side further from the viewer
       const a = w.dir % 8 * Math.PI / 8, off = roadHalf(0) + 54 * k; u.sx -= Math.sin(a) * off; u.sy -= Math.cos(a) * off * .5 * (a > Math.PI / 2 ? -1 : 1); if (a > Math.PI / 2) u.sx += 2 * Math.sin(a) * off
       const done = (Date.now() - w.start) / (w.end - w.start), stage = done > .67 ? 2 : done > .33 ? 1 : 0 // the building rises as the end date comes closer
-      cleared.push([u.sx, u.sy, k]); put(u.sx, u.sy, 4, stage * 160, 0, 160, 144, 50, k); put(u.sx - 33 * k, u.sy + 21 * k, 4, ((i & 1) * 8 + (now / 110 + i * 3 & 7)) * 72, 256, 72, 80, 20, k)
+      cleared.push([u.sx, u.sy, 66 * k, 34 * k, 74 * k]); put(u.sx, u.sy, 4, stage * 160, 0, 160, 144, 50, k); put(u.sx - 33 * k, u.sy + 21 * k, 4, ((i & 1) * 8 + (now / 110 + i * 3 & 7)) * 72, 256, 72, 80, 20, k)
     }
     units.push(u)
   })
 }
-const roadHalf = c => lerp(...HALF[c], clamp(Math.log2(cam.z / .004) / 8, 0, 1))
+const REAL = [9, 6, 4.5, 7, 5.5, 4.2, 2.9] // true half widths in metres, used once they are wider than the drawn ones
+const roadHalf = c => Math.max(lerp(...HALF[c], clamp(Math.log2(cam.z / .004) / 8, 0, 1)), REAL[c] * cam.z)
 
 function pick(x, y) {
   let best = 34; selected = null
@@ -470,7 +533,9 @@ function drawGround(now) {
     city.loading = true
     loadLand(`land_${city.key}`, city.box, city.size).then(l => { city.land = l; city.tex = texture(l.rgba, { w: l.w, h: l.h }); chunks.clear() }, e => console.error(e))
   }
-  gl.uniform1f(u.uCityOn, city?.tex ? 1 : 0); bind(3, city?.tex || landTex, 'uCity'); place((city || map).box, 'uCityPos', 'uCityScale')
+  if (cam.z > .55) closeGround(now)
+  const near = cam.z > .6 && ground && cam.x > ground.box[0] && cam.x < ground.box[2] && cam.y > ground.box[1] && cam.y < ground.box[3] ? ground : city
+  gl.uniform1f(u.uCityOn, near?.tex ? 1 : 0); bind(3, near?.tex || landTex, 'uCity'); place((near || map).box, 'uCityPos', 'uCityScale')
   const q = [], r = Math.SQRT1_2
   for (const k of [L, L + 1]) { const s = 2 ** k / 92, m = v => ((v % 2048) + 2048) % 2048; q.push(m((cam.x - cam.y) * r * s), m((cam.x + cam.y) * r * s)) }
   gl.uniform2fv(u.uField, q); gl.uniform1f(u.uPx, 1 / (cam.z * dpr)); gl.uniform1f(u.uTime, now / 1000 % 3600)
@@ -479,6 +544,7 @@ function drawGround(now) {
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   gl.useProgram(roadP.p); noiseUniforms(roadP.u)
   gl.uniform2f(roadP.u.uCam, cam.x - W, cam.y - SOUTH); gl.uniform1f(roadP.u.uZ, cam.z * dpr)
+  const lanes = clamp((cam.z - NEAR_Z) / .3, 0, 1); if (lanes) for (const t of town.inView) for (const m of t.lanes) { gl.uniform3fv(roadP.u.uCol, COLOR[6]); gl.uniform1f(roadP.u.uHalf, [1, 2, 2.7][m.cls] * cam.z * dpr * lanes); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0) }
   for (const m of meshes) if (SHOW[m.cls] <= cam.z) { gl.uniform3fv(roadP.u.uCol, COLOR[m.cls]); gl.uniform1f(roadP.u.uHalf, roadHalf(m.cls) * dpr); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0) }
 }
 function drawSprites() {
@@ -487,7 +553,7 @@ function drawSprites() {
   for (let i = 0; i < n; i++) {
     const s = items[i], a = atlases[s.tex]
     inst[o++] = s.x * dpr; inst[o++] = s.y * dpr; inst[o++] = s.w * dpr; inst[o++] = s.h * dpr
-    inst[o++] = s.u / a.w; inst[o++] = s.v / a.h; inst[o++] = s.uw / a.w; inst[o++] = s.vh / a.h; inst[o++] = s.alpha; inst[o++] = s.tex
+    inst[o++] = s.u / a.w; inst[o++] = s.v / a.h; inst[o++] = s.uw / a.w; inst[o++] = s.vh / a.h; inst[o++] = s.alpha; inst[o++] = s.tex; inst[o++] = s.sy * dpr
   }
   gl.useProgram(spriteP.p); gl.uniform2f(spriteP.u.uRes, canvas.width, canvas.height)
   atlases.forEach((a, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.uniform1i(spriteP.u['uT' + i], i) })
@@ -563,7 +629,10 @@ function frame(now) {
   sites(now); scenery(); townsAndLabels(); riders(dt, now); rams(now); fleet(now)
   const u = selected && units.find(u => u.key === selected)
   if (u) { ink.strokeStyle = '#fff'; ink.lineWidth = 1.5; ink.beginPath(); ink.ellipse(u.sx, u.sy, (u.ship || u.w ? 62 : u.b ? 46 : 24) * u.k, (u.ship || u.w ? 31 : u.b ? 23 : 12) * u.k, 0, 0, 7); ink.stroke() }
-  drawGround(now); drawSprites(); drawClouds(dt); drawFall(now)
+  const [x0, y1] = toWorld(0, 0), [x1, y0] = toWorld(vw, vh + 40 * cam.z)
+  town.update(cam, x0, y0, x1, y1, now); drawGround(now)
+  gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); town.draw(cam, dpr, canvas.width, canvas.height)
+  gl.depthMask(false); drawSprites(); gl.disable(gl.DEPTH_TEST); drawClouds(dt); drawFall(now)
   if (now - hudAt > 400) { hudAt = now; hud() }
   requestAnimationFrame(frame)
 }

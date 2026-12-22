@@ -163,7 +163,7 @@ for key, name in CITIES.items():
     z = np.load(f"{SRC}/land_{key}.npz"); a, b = z["a"].astype("float32"), [int(v) for v in z["box"]]
     built = np.asarray(Image.fromarray(a[3].astype("uint8")).filter(ImageFilter.GaussianBlur(2.2)), "float32") * 1.5
     save_land(f"land_{key}", [a[0], a[2], burn_rivers(a[5], b, 20, lambda n: 30), built.clip(0, 255)])
-    streets = lines(load(f"city_{key}"), street_level, 4)
+    streets = lines(load(f"city_{key}"), street_level, 1.5)  # streets must fit between the real buildings
     cities.append({"key": key, "name": name, "box": b, "size": [a.shape[2], a.shape[1]], "streets": streets})
     print(key, len(streets), "streets")
 
@@ -172,6 +172,6 @@ for e in load("places"):
     x, y = lks.transform(e["lon"], e["lat"])
     towns.append([e["tags"].get("name", ""), round(x), round(y), int("".join(c for c in e["tags"].get("population", "0") if c.isdigit()) or 0)])
 towns = sorted((t for t in towns if t[0]), key=lambda t: -t[3])[:110]
-roads = lines(load("roads"), road_level, 5)
+roads = lines(load("roads"), road_level, 2)
 print(len(roads), "road lines", sum(len(r[3]) // 2 for r in roads), "points")
 json.dump({"box": [W - WEST * 200, S - PAD * 200, E + PAD * 200, N + PAD * 200], "size": [inside.shape[1], inside.shape[0]], "roads": roads, "cities": cities, "towns": towns}, open(f"{OUT}/map.json", "w", encoding="utf8"), ensure_ascii=False, separators=(",", ":"))

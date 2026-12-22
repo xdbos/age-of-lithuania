@@ -2,3 +2,7 @@ node_modules/
 .wrangler/
 public/sound/*
 !public/sound/README.txt
+# Generated map pieces, about 190 MB: see "Close-up buildings" in the README
+public/data/detail/
+public/data/ground/
+docs/preview/

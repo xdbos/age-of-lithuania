@@ -1,11 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import * as synth from './public/synth.js'
 import { parseBuses, parseSensors, parseWorks, secondsOfDay } from './feeds.mjs'
+import { decode } from './public/buildings.js'
+import { LANDMARKS } from './public/landmarks.js'
 import { parseWeather, SKY } from './public/weather.js'
 import { pickSounds } from './server.mjs'
 import { boundForLithuania, parseShips, shipKind } from './public/ships.js'
-import { toLKS, fromLKS, sixteenth, darkness } from './public/geo.js'
+import { toLKS, fromLKS, styleAt, sixteenth, darkness } from './public/geo.js'
 
 test('buses: keeps running ones, drops depot and stale ones', () => {
   const csv = `\uFEFFTransportas,Marsrutas,ReisoID,MasinosNumeris,Ilguma,Platuma,Greitis,Azimutas,ReisoPradziaMinutemis,NuokrypisSekundemis,MatavimoLaikas,MasinosTipas,KryptiesTipas,KryptiesPavadinimas,
@@ -99,4 +102,44 @@ test('weather: rain, snow and wind direction', () => {
   assert.deepEqual([pixels[4], pixels[5] > 70, pixels[6], pixels[7], wet], [255, true, 0, 255, true])
   assert.ok(wind[0] > 19.9 && Math.abs(wind[1]) < .01, 'a west wind blows towards the east')
   assert.throws(() => parseWeather({ error: true }))
+})
+
+test('geo: towns get their region\'s village style', () => {
+  const town = { Palanga: [55.918, 21.068], Telšiai: [55.981, 22.247], Šiauliai: [55.934, 23.315], Biržai: [56.201, 24.757], Varėna: [54.221, 24.571], Druskininkai: [54.016, 23.969], Kaunas: [54.898, 23.904], Vilnius: [54.687, 25.28] }
+  assert.deepEqual(Object.fromEntries(Object.entries(town).map(([n, p]) => [n, styleAt(...p)])),
+    { Palanga: 'coast', Telšiai: 'samogitia', Šiauliai: 'north', Biržai: 'north', Varėna: 'dzukija', Druskininkai: 'dzukija', Kaunas: null, Vilnius: null })
+})
+
+test('buildings: a tile entry becomes walls and a pitched roof', () => {
+  // 10 x 6 m house, 3 m walls, ridge 3 m above them; points are steps in decimetres, height is absolute
+  const house = [1, 30, [4], [0, 0, 0, 100, 0, 0, 0, 60, 0, -100, 0, 0, 0, -30, 30, 100, 0, 30], [0, 1, 5, 0, 5, 4, 2, 3, 4, 2, 4, 5, 1, 2, 5, 3, 0, 4]]
+  const { out, rings } = decode(house, .5), v = Array.from({ length: out.length / 10 }, (_, i) => out.slice(i * 10, i * 10 + 10))
+  assert.deepEqual([...rings[0]].filter((_, i) => i % 3 < 2), [0, 0, 10, 0, 10, 6, 0, 6])
+  assert.equal(Math.max(...v.map(p => p[2])), 6, 'ridge height = walls + roof')
+  assert.ok(v.every(p => p.every(Number.isFinite)))
+  const south = v.filter(p => p[4] === -1); assert.equal(south.length, 6, 'south wall is drawn'); assert.equal(v.filter(p => p[4] === 1).length, 0, 'the hidden north wall is not')
+  assert.equal(v.filter(p => p[5] > .5).length, 12, 'two roof slopes'); assert.equal(v.filter(p => p[5] === 0 && p[8] === 0).length, 6, 'two upright gables')
+})
+
+test('buildings: an outline alone gets the same kind of roof in the browser', () => {
+  const { out } = decode([5, 30, 55, [0, 0, 100, 0, 0, 60, -100, 0]], 0), v = Array.from({ length: out.length / 10 }, (_, i) => out.slice(i * 10, i * 10 + 10)) // 10 x 6 m
+  assert.ok(v.every(p => p.every(Number.isFinite)))
+  assert.ok(Math.abs(Math.max(...v.map(p => p[2])) - 6) < 1e-6, '45 degree roof: 3 m walls + half of the 6 m width')
+  assert.equal(v.filter(p => p[5] === 0 && p[8] === 0).length, 6, 'the two short ends are upright gables')
+  const tower = decode([4, 220, -110, [0, 0, 72, 0, 0, 72, -72, 0]], 0).out; let top = 0; for (let i = 2; i < tower.length; i += 10) top = Math.max(top, tower[i])
+  assert.ok(Math.abs(top - 33) < .1, 'a church tower gets a steep spire')
+})
+
+test('landmarks: every one has a place on both maps', () => {
+  for (const m of LANDMARKS) { assert.ok([m.x, m.y, m.tx, m.ty].every(Number.isFinite), m.name); assert.ok(Math.hypot(m.x - m.tx, m.y - m.ty) < 1500, m.name) }
+})
+
+test('close-up map: the list matches the files, and every landmark has ground and buildings around it', { skip: !fs.existsSync('public/data/detail/index.json') && 'map pieces not built' }, () => {
+  const names = JSON.parse(fs.readFileSync('public/data/detail/index.json', 'utf8')), files = fs.readdirSync('public/data/detail').filter(f => f.endsWith('.bin')).map(f => f.slice(0, -4))
+  assert.deepEqual([...names].sort(), files.sort())
+  for (const m of LANDMARKS) {
+    const [i, j] = [m.tx, m.ty].map(v => Math.floor(v / 1000))
+    assert.ok([1, 5, 10].some(s => names.includes(`${Math.floor(i / s) * s}_${Math.floor(j / s) * s}_${s}`)), m.name)
+    assert.ok(fs.existsSync(`public/data/ground/${Math.floor(i / 10)}_${Math.floor(j / 10)}.webp`), m.name)
+  }
 })

@@ -9,6 +9,7 @@
     "sprites": "node tools/render-sprites.mjs"
   },
   "devDependencies": {
+    "straight-skeleton": "^3.0.0",
     "three": "^0.180.0"
   }
 }

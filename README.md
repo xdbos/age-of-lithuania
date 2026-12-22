@@ -72,6 +72,15 @@ Files in `public/sound` are never uploaded, so the public version plays the buil
 - Sprites (models are in `tools/sprites.js`): `npm install`, then `npm run sprites`. Needs Chrome or Edge.
 - Map data: `bash tools/fetch_osm.sh`, `python tools/fetch_land.py`, then `python tools/build_map.py src`. Needs numpy, pillow, pyproj and rasterio.
 
+### Close-up buildings
+
+Zoom in anywhere in Lithuania to see the buildings in their real place and shape, from OpenStreetMap, dressed in medieval walls and roofs. Heights are estimates where the map does not list them. The finished pieces (about 190 MB) are not in this repository; without them the map still works, but keeps its simple houses up close. To build them:
+
+1. Download `lithuania-latest.osm.pbf` from https://download.geofabrik.de/europe/lithuania.html
+2. `python tools/fetch_detail.py lithuania-latest.osm.pbf squares` (also needs the `osmium` package)
+3. `python tools/fetch_land20.py src`, then `python tools/detail_land.py src squares` draws the ground
+4. `node tools/build_detail.mjs squares` shapes the buildings; add square names such as `58_606` to redo only those
+
 ## Credits
 
 Roads © OpenStreetMap contributors (ODbL). Land cover © ESA WorldCover 2021 (CC BY 4.0). Heights produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Live data: eismoinfo.lt, roadworks from Via Lietuva (CC BY 4.0), stops.lt, weather from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), [Open Waters AIS](https://openwaters.io/ais/), [AISHub](https://www.aishub.net).
